@@ -16,7 +16,10 @@ def test_pooled_softmax_matches_sklearn_with_unbalanced_domains(target_share):
     ev = rng.normal(size=(21, 8))
     xs[:, 0] += ys
     xt[:, 0] += yt
-    weights = lambda y, frac: 128 * frac / (3 * np.bincount(y)[y])
+
+    def weights(labels, fraction):
+        return 128 * fraction / (3 * np.bincount(labels)[labels])
+
     expected = LogisticRegression(solver="newton-cg", tol=1e-11).fit(
         np.vstack((xs, xt)),
         np.r_[ys, yt],
