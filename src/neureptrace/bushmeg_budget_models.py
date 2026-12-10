@@ -104,7 +104,6 @@ def _run_fold(
     else:
         raise ValueError(f"Unknown stage {stage}")
     records = []
-    initial = {}
     for cell in manifest["cells"]:
         seed, k = cell["seed"], cell["k"]
         cell_path = output / "cells" / f"part-{pid}-seed-{seed}-k-{k}.json"
@@ -112,6 +111,8 @@ def _run_fold(
             saved = json.loads(cell_path.read_text())
             if saved["receipt"] != receipt or saved["manifest_sha256"] != manifest["manifest_sha256"]:
                 raise ValueError(f"Stale cell {cell_path}")
+            if (saved["cell"]["seed"], saved["cell"]["k"]) != (seed, k):
+                raise ValueError(f"Checkpoint cell does not match its calibration draw and budget: {cell_path}")
             records.append(saved["cell"])
             continue
         start = time.perf_counter()
@@ -130,8 +131,9 @@ def _run_fold(
                 ("ordinary_pool", len(rows) / (len(rows) + len(labels))),
                 ("equal_pool", 0.5),
             ):
-                coefficients, diag = pooled.fit(train, y, share, initial.get(name))
-                initial[name] = coefficients
+                # Each optimizer starts from zero, including after a checkpoint
+                # resume. Only rows in this cell may influence the fitted model.
+                coefficients, diag = pooled.fit(train, y, share)
                 probabilities[name] = pooled.predict(coefficients, test)
                 diagnostics[name] = diag | {"target_weight_share": share}
         elif stage == "alignment":
@@ -241,8 +243,13 @@ def run(stage, cache, manifest_dir, output, targets, device):
         "data": {str(p): s.sha256 for p, s in subjects.items()},
         "modules": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in modules},
     }
+    if stage == "pooling":
+        provenance["initialization"] = "independent zero coefficients for every cell and weighting"
     receipt = hashlib.sha256(json.dumps(provenance, sort_keys=True).encode()).hexdigest()
-    _write_json(output / "provenance.json", provenance)
+    provenance_path = output / "provenance.json"
+    if provenance_path.exists() and json.loads(provenance_path.read_text()) != provenance:
+        raise ValueError("Existing output provenance differs from the requested run")
+    _write_json(provenance_path, provenance)
     sources, labels = {}, {}
     for p, s in subjects.items():
         x = s.transform(s.fit_whitener(np.arange(len(s.labels))))
