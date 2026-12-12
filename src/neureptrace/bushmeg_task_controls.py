@@ -150,7 +150,8 @@ def core_score(target, rows, evaluation, y_train, source):
     }
 
 
-def oracle_record(target, manifest, source):
+def matched_overlap_record(target, manifest, source):
+    """Matched-budget E1/E2 anchor reuse; not the all-trial full-access oracle O."""
     evaluation = np.array(manifest["evaluation_indices"])
     cell = next(c for c in manifest["cells"] if c["seed"] == 0 and c["k"] == 8)
     if cell["calibration_indices"] is None:
@@ -177,7 +178,12 @@ def oracle_record(target, manifest, source):
     }
 
 
+# Keep the historical Python name and JSON stage/filenames for existing reproductions.
+oracle_record = matched_overlap_record
+
+
 def run(cache, output, targets, stage):
+    stage = "oracle" if stage == "matched_overlap" else stage
     subjects = {p: load_subject(cache, p) for p in PARTICIPANTS}
     if stage == "prestim":
         subjects = {p: load_pre(s, cache) for p, s in subjects.items()}
@@ -195,7 +201,7 @@ def run(cache, output, targets, stage):
         intact = None if stage.startswith("shuffle") else fit_source(sources, y, p)
         records = []
         if stage == "oracle":
-            record = oracle_record(target, manifest, intact)
+            record = matched_overlap_record(target, manifest, intact)
         else:
             for cell in manifest["cells"]:
                 seed = cell["seed"]
@@ -228,7 +234,10 @@ def run(cache, output, targets, stage):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", choices=("oracle", "prestim", "shuffle", "shuffle_full", "postcheck"), required=True)
+    parser.add_argument(
+        "--stage", choices=("matched_overlap", "oracle", "prestim", "shuffle", "shuffle_full", "postcheck"), required=True,
+        help="matched_overlap (legacy alias: oracle) is the fixed-budget overlap control, not full-access O",
+    )
     parser.add_argument("--targets", type=int, nargs="+", choices=PARTICIPANTS, default=PARTICIPANTS)
     parser.add_argument("--cache-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
