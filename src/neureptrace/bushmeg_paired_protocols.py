@@ -48,6 +48,29 @@ def _training_rms(x):
     return float(scale)
 
 
+def fit_normalization(subject, rows):
+    """Fit whitening and response scale on exactly the supplied rows."""
+    whitener = subject.fit_whitener(rows)
+    train = subject.transform(whitener, rows)
+    scale = _training_rms(train)
+    return whitener, scale, train / scale
+
+
+def source_features(subjects):
+    """Cache all-trial features for use only in folds where the person is a source."""
+    sources = {}
+    for pid, subject in subjects.items():
+        whitened = subject.transform(subject.fit_whitener(np.arange(len(subject.labels))))
+        sources[pid] = whitened / _training_rms(whitened)
+    return sources
+
+
+def source_fold(subjects, sources, target_id):
+    """Exclude the target from both inputs before fitting the source model."""
+    features = {pid: x for pid, x in sources.items() if pid != target_id}
+    return features, {pid: subjects[pid].labels for pid in features}
+
+
 def freeze_target_split(subject, budgets, seeds):
     """Reserve a complete sample-clock segment when the export identifies resets."""
     return build_protocol_splits(
@@ -64,15 +87,13 @@ def freeze_target_split(subject, budgets, seeds):
 
 def _fit_cell(target, template, aligned, source_labels, cell, evaluation, source_classes):
     rows = np.asarray(cell["calibration_indices"], dtype=int)
-    whitener = target.fit_whitener(rows)
-    x_train = target.transform(whitener, rows=rows)
-    scale = _training_rms(x_train)
+    whitener, scale, x_train = fit_normalization(target, rows)
     x_eval = target.transform(whitener, rows=evaluation) / scale
     fit = fit_target_subspace_readouts(
         aligned,
         source_labels,
         template,
-        x_train / scale,
+        x_train,
         target.labels[rows],
         x_eval,
         classes=source_classes,
@@ -106,11 +127,7 @@ def run(cache_dir, output_dir, targets, budgets, seeds):
         manifests[pid] = manifest
         write_protocol_manifest(output_dir / "manifests" / f"part-{pid}.json", manifest)
 
-    sources = {}
-    for pid, subject in subjects.items():
-        # A person's all-trial features may enter only folds in which they are a source.
-        whitened = subject.transform(subject.fit_whitener(np.arange(len(subject.labels))))
-        sources[pid] = whitened / _training_rms(whitened)
+    sources = source_features(subjects)
     versions = {"python": platform.python_version(), "numpy": np.__version__, "scipy": scipy.__version__, "sklearn": sklearn.__version__}
     modules = [
         Path(__file__),
@@ -132,8 +149,7 @@ def run(cache_dir, output_dir, targets, budgets, seeds):
     _write_json(output_dir / "provenance.json", provenance)
     for pid in targets:
         print(f"Fitting target {pid} against {len(sources) - 1} sources", flush=True)
-        source_x = {p: x for p, x in sources.items() if p != pid}
-        source_y = {p: subjects[p].labels for p in source_x}
+        source_x, source_y = source_fold(subjects, sources, pid)
         model = fit_source_template(source_x, source_y)
         aligned = np.vstack([model.aligned_by_subject[p] for p in source_x])
         y = np.concatenate(list(source_y.values()))

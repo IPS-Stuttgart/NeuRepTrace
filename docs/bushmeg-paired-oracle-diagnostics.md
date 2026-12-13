@@ -1,90 +1,99 @@
-# Paired BUSH-MEG diagnostics: full-access O versus matched overlap
+# BUSH-MEG oracle diagnostics
 
-Both diagnostics deliberately allow evaluation-label access. Neither estimates
-generalization; do not add them to P1–P4 rankings or use them for method selection.
+Run `neureptrace bushmeg-oracle --help` to choose an experiment. The focused
+command `neureptrace-bushmeg-oracle` and `python -m neureptrace.bushmeg_oracle`
+accept the same subcommands. Each requires an explicit mode.
 
-| Fit / evaluation | Full-access oracle O | Historical matched-budget overlap |
-| --- | --- | --- |
-| Source template, projections, classifier | All 720 labeled trials from each of the 22 other participants; no target rows | Same fixed aligned-source readout |
-| Target whitening and RMS | All 720 trials | Separate non-test k=8 calibration (128 trials) |
-| Target labeled anchors | All 720 trials, 45 per code | E1 or E2, k examples per code |
-| Score | Exactly the primary E (144 trials, 9/code); all 144 reused | Four cells, E1/E2 anchor fit versus E1/E2 score; diagonal reuses trials |
-| Output | One BA per participant, aggregate in percent | 2×2 BA matrix and matched overlap effect in percentage points |
-| Status | Private-data execution pending | Historical diagnostic; not the full-access score |
+| Mode | Question | Target data used for fitting | Output |
+| --- | --- | --- | --- |
+| `full_access` | How well does the source classifier score after seeing all labeled target trials for alignment? | All 720 trials for whitening, RMS scaling and class means, including the 144 scored trials | Manuscript O, one balanced accuracy per participant |
+| [`alignment_debug`](protocol4-bushmeg-oracle.md) | How do different alignment methods behave with access to scored labels? | Labels or anchors from scored target rows in a configurable source-LOSO run | Per-method scores and predictions |
+| `matched_overlap` | How much does reusing the same trials change the score at a fixed budget? | A separate 128-trial calibration draw for whitening and RMS, then E1 or E2 for labeled anchors | A 2×2 accuracy matrix and a difference in percentage points |
 
-The full-access calculation uses the source classifier, not a classifier refit
-on target trials. The 23-person primary comparison is fixed: 16 codes,
-720 trials/person, 144 evaluation trials/person, five k=8 seeds. P4 uses
-only the target non-test pool and is distinct from O. The old
-`bushmeg_protocol4_oracle` entry point is also not this experiment.
+All three modes deliberately use evaluation labels. New outputs carry
+`protocol=O`, `oracle_mode` and `generalization_estimate=false`. Only
+`full_access` gives the manuscript's O score. Exclude all three from method
+selection and generalization rankings.
+
+**P4** in the [manuscript](https://github.com/FlorianPfaff/2026-12-NeuRepTrace-BushMEG/blob/2b3f886f9027d038325eeb5f441fe88060477ad5/results/bushmeg/ACCESS.md#L27)
+trains the classifier and fits preprocessing on the target's 576 non-test
+trials. It scores the other 144 trials. Run that comparison with
+`python -m neureptrace.bushmeg_protocol_controls`. The legacy all-protocols
+selector `4` still requests the oracle alignment diagnostic.
 
 ## Reproduce the full-access oracle
 
-Ported from [the manuscript script](https://github.com/FlorianPfaff/2026-12-NeuRepTrace-BushMEG/blob/9e1b1d96ed0b84f4c9f44782327689b80ff5b9e9/reproducibility/review/full_access_oracle.py)
-(blob `e1a02de1ae5dbaf36efe9f0a6c41303f7d6288f5`).
-Use the frozen [published primary manifest](https://github.com/FlorianPfaff/2026-12-NeuRepTrace-BushMEG/blob/9e1b1d96ed0b84f4c9f44782327689b80ff5b9e9/results/bushmeg/run_manifest.json)
-(blob `a812c71814903e26723575143c3b41c35fcc0e7e`) from the manuscript
-checkout. This runner imports the PR's paired-protocol helpers (the manuscript
-bundle called that module `bushmeg_protocol_pilot`). The paper's historical
-summary helper is not present in the PR; the participant percentile bootstrap is
-implemented here with the same documented 10,000 draws and seed 20261210,
-using the `n/mean/lower95/upper95` summary schema.
+The [verified run](https://github.com/FlorianPfaff/2026-12-NeuRepTrace-BushMEG/blob/2b3f886f9027d038325eeb5f441fe88060477ad5/results/bushmeg/task-controls/REPORT.md#L45-L61)
+at [NeuRepTrace 08dd101](https://github.com/IPS-Stuttgart/NeuRepTrace/commit/08dd101988314760e610bd6fb3231b814092d57c)
+achieved **97.80% mean balanced accuracy** across 23 participants
+(descriptive 95% bootstrap interval 96.50–98.85%). The
+[archived manuscript script](https://github.com/FlorianPfaff/2026-12-NeuRepTrace-BushMEG/blob/2b3f886f9027d038325eeb5f441fe88060477ad5/reproducibility/review/full_access_oracle.py)
+produced identical participant scores, trial lists and interval endpoints.
+Keep that snapshot frozen for archival replay. Maintain the implementation
+in NeuRepTrace's `bushmeg_full_access_oracle` module.
 
-From a NeuRepTrace package environment, with `PAPER_CHECKOUT` and
-`BUSH_PRIVATE_RUN` set to the corresponding absolute paths:
+Set `PAPER_CHECKOUT` to the manuscript checkout containing the
+[published primary manifest](https://github.com/FlorianPfaff/2026-12-NeuRepTrace-BushMEG/blob/2b3f886f9027d038325eeb5f441fe88060477ad5/results/bushmeg/run_manifest.json)
+and `BUSH_PRIVATE_RUN` to the private run directory. Use a fresh output directory.
 
 ```bash
-python -m neureptrace.bushmeg_full_access_oracle \
+rerun=$(mktemp -d "$BUSH_PRIVATE_RUN/full-access-replay.XXXXXX")
+neureptrace bushmeg-oracle full_access \
   --cache-dir "$BUSH_PRIVATE_RUN/features" \
-  --primary "$BUSH_PRIVATE_RUN/primary-k8" \
+  --primary "$BUSH_PRIVATE_RUN/budgets/report-inputs/primary-k8-verified" \
   --primary-manifest "$PAPER_CHECKOUT/results/bushmeg/run_manifest.json" \
-  --private "$BUSH_PRIVATE_RUN/full-access-oracle" \
-  --output "$PAPER_CHECKOUT/results/bushmeg/task-controls/full_access_oracle.json"
+  --private "$rerun/receipts" \
+  --output "$rerun/full_access_oracle.json"
 ```
 
-The runner validates source MAT digests stored in the cache against private
-primary provenance, regenerates and checks the exact split manifests and
-evaluation digests, and checks their three published digest sets. The private
-primary fold receipts must contain all 115 original aligned-source scores;
-each is replayed to absolute tolerance 1e-12 before its fold's O calculation.
-A failure aborts without writing new receipts or an aggregate. A successful
-calculation fits O only once per target, with the same source-only classifier
-as its five replays, and writes the aggregate only after all folds complete.
-The bootstrap resamples participants, not calibration seeds or individual
-trials. The source-digest check verifies the recorded MAT hashes, not the
-contents of an independently modified NPZ; use the verified original cache.
-Replay is a numerical check, not a claim that the PR and archived bundle are
-byte-identical. Use the paper's pinned environment for archival replay.
+For each target the other 22 people supply 15,840 labeled trials to fit the
+source template, projections and classifier. The target's 45 trials per code
+determine its alignment means. All nine scored trials per code contribute to
+these means. The source classifier stays fixed throughout.
 
-The aggregate contains no participant IDs or row-level receipts. The private
-directory holds `full-access-oracle-<participant>.json` files (the manuscript
-script used the shorter `oracle-<participant>.json` prefix); only the aggregate
-belongs in the manuscript repository. Use new paths for a rerun; the runner
-will not overwrite an existing aggregate or matching receipt. Do not commit
-private receipts, feature caches, or participant-linked primary records.
-No private-data execution or score is asserted by this implementation.
+The runner checks input hashes, regenerated splits and evaluation indices
+against the private run and the three published digest sets. It replays all
+115 original aligned-source scores (five k=8 draws per person) to absolute
+tolerance 1e-12. A failed replay stops the run before any new results are
+written. Each participant contributes one score to the percentile bootstrap
+(10,000 participant resamples, seed 20261210). Use the original cache because
+the recorded MAT hashes cannot detect independent edits to the NPZ files.
 
-## Historical overlap reproducibility
+Only the aggregate JSON is suitable for sharing. Keep the feature cache,
+primary records and `full-access-oracle-<participant>.json` receipts private.
+The runner refuses to overwrite an existing aggregate or receipt.
+
+## Matched-budget overlap
 
 ```bash
-python -m neureptrace.bushmeg_task_controls --stage matched_overlap \
-  --cache-dir "$BUSH_PRIVATE_RUN/features" --output-dir "$BUSH_PRIVATE_RUN/controls"
+neureptrace bushmeg-oracle matched_overlap \
+  --cache-dir "$BUSH_PRIVATE_RUN/features" \
+  --output-dir "$BUSH_PRIVATE_RUN/controls"
 ```
 
-The old `--stage oracle` alias, `oracle_record` Python function alias,
-`oracle-<participant>.json` filenames, JSON stage field and matched-overlap
-score formula are retained for archived scripts. The new spelling
-`matched_overlap` invokes exactly the same computation.
+Two balanced subsets E1 and E2 share no raw samples. Use the same source
+classifier and target preprocessing in all four cells. Fit anchors on each
+subset and score on both. The diagonal reuses trials. Subtract the mean of
+the off-diagonal cells from the mean of the diagonal cells to measure the
+[effect of reuse at fixed budget](https://github.com/FlorianPfaff/2026-12-NeuRepTrace-BushMEG/blob/2b3f886f9027d038325eeb5f441fe88060477ad5/results/bushmeg/task-controls/REPORT.md#L63-L74).
+Keep the participant-level outputs private.
+
+## Compatibility
+
+| Existing command | Equivalent mode |
+| --- | --- |
+| `python -m neureptrace.bushmeg_full_access_oracle` | `full_access` |
+| `neureptrace-bushmeg-protocol4-oracle` with `--include-oracle` | `alignment_debug` with `--include-oracle` |
+| `python -m neureptrace.bushmeg_task_controls --stage oracle` or `--stage matched_overlap` | `matched_overlap` |
+
+Historical overlap runs keep the Python alias `oracle_record`, the filename
+`oracle-<participant>.json` and `stage=oracle`. Use `oracle_mode` to identify
+the experiment in new results.
 
 ## Synthetic checks
 
 ```bash
 python -m pytest -q tests/test_bushmeg_full_access_oracle.py \
-  tests/test_bushmeg_task_controls.py tests/test_bushmeg_paired_protocols.py
+  tests/test_bushmeg_protocol4_oracle.py tests/test_bushmeg_task_controls.py \
+  tests/test_bushmeg_paired_protocols.py tests/test_bushmeg_protocol_controls.py
 ```
-
-The tests use only generated features, real trial counts and three synthetic
-participants; they build actual primary fold receipts, verify source exclusion,
-trace target whitening and labeled anchor rows, enforce identical evaluation
-indices, verify replay failure and provenance tampering, check aggregate
-privacy and bootstrap semantics, and exercise the historical CLI stage alias.

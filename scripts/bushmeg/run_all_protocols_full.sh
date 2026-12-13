@@ -41,8 +41,9 @@ PROTOCOLS="1,2,3"
 ORACLE_ARGS=()
 
 if [[ "${INCLUDE_ORACLE:-0}" == "1" ]]; then
+  # Keep the historical method group for user-supplied configurations.
   METHODS+=(protocol4_oracle_debug)
-  PROTOCOLS="1,2,3,4"
+  PROTOCOLS="1,2,3,O"
   ORACLE_ARGS+=(--include-oracle)
 fi
 

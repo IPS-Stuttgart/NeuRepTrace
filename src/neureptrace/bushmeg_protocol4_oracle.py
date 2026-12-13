@@ -1,10 +1,8 @@
-"""Protocol-4 oracle/debug LOSO alignment runner for BUSH-MEG.
+"""BUSH-MEG source-LOSO alignment diagnostic with scored target labels.
 
-This module is intentionally separated from benchmark-valid BUSH-MEG workflows.
-It runs source-LOSO decoding with ``oracle_target_calibrated_alignment`` enabled,
-which lets the alignment layer use scored held-out target labels/anchors.  The
-outputs are therefore useful only as an upper-bound/debug analysis and must not
-be mixed into zero-calibration Protocol-1/2 leaderboards.
+Select one or more alignment methods. This configurable experiment uses
+evaluation labels for fitting. Only full_access verifies the manuscript
+split and replays its primary scores.
 """
 
 from __future__ import annotations
@@ -17,6 +15,7 @@ from typing import Any
 
 import pandas as pd
 
+from neureptrace.bushmeg_oracle import oracle_metadata
 from neureptrace.bushmeg_source_loso import run_bushmeg_source_loso
 from neureptrace.decoding.source_alignment import ORACLE_TARGET_CALIBRATED_ALIGNMENT
 
@@ -41,22 +40,22 @@ ORACLE_METHOD_ALIASES = {
 }
 DEFAULT_PROTOCOL4_METHODS = ORACLE_ALIGNMENT_METHODS
 PROTOCOL4_NAME = "oracle_target_calibrated_alignment"
-PROTOCOL4_CATEGORY = 4
+PROTOCOL4_CATEGORY = 4  # Legacy selector only. Manuscript P4 fits on disjoint target trials.
 PROTOCOL4_NOTE = (
-    "Protocol 4 oracle/debug upper bound: held-out target labels or label-derived "
+    "Oracle alignment diagnostic. Held-out target labels or label-derived "
     "anchors are available to the alignment transform. Do not report as "
     "zero-calibration or strict source-only benchmark performance."
 )
 
 
 def normalize_oracle_alignment_method(method: str) -> str:
-    """Normalize public Protocol-4 oracle alignment method names."""
+    """Normalize public oracle alignment method names."""
 
     normalized = str(method).strip().lower().replace("-", "_")
     normalized = ORACLE_METHOD_ALIASES.get(normalized, normalized)
     if normalized not in ORACLE_ALIGNMENT_METHODS:
         raise ValueError(
-            f"Unknown Protocol-4 oracle alignment method {method!r}. "
+            f"Unknown oracle alignment method {method!r}. "
             f"Available methods: {', '.join(ORACLE_ALIGNMENT_METHODS)}."
         )
     return normalized
@@ -73,7 +72,7 @@ def parse_oracle_methods(methods: str | Sequence[str] | None) -> tuple[str, ...]
         raw = [str(item).strip() for item in methods if str(item).strip()]
     normalized = tuple(dict.fromkeys(normalize_oracle_alignment_method(item) for item in raw))
     if not normalized:
-        raise ValueError("At least one Protocol-4 oracle method is required.")
+        raise ValueError("At least one oracle alignment method is required.")
     return normalized
 
 
@@ -99,13 +98,14 @@ def protocol4_oracle_overrides(
 
 
 def protocol4_metadata(method: str) -> dict[str, Any]:
-    """Return benchmark-hygiene metadata for Protocol-4 oracle rows."""
+    """Return benchmark-hygiene metadata for oracle alignment rows."""
 
     normalized = normalize_oracle_alignment_method(method)
     return {
         "method": f"oracle_target_calibrated_{normalized}",
         "method_family": "oracle_target_calibrated_alignment",
         "alignment_method": normalized,
+        **oracle_metadata("alignment_debug"),
         "protocol_category": PROTOCOL4_CATEGORY,
         "protocol_name": PROTOCOL4_NAME,
         "protocol_note": PROTOCOL4_NOTE,
@@ -145,7 +145,7 @@ def _read_csv_if_exists(path: Path) -> pd.DataFrame:
     return pd.DataFrame()
 
 
-def run_bushmeg_protocol4_oracle(
+def run_alignment_debug(
     config_path: str | Path,
     *,
     include_oracle: bool = False,
@@ -156,18 +156,18 @@ def run_bushmeg_protocol4_oracle(
     components: int | float | str = 64,
     repetition_cap: int | str | None = 16,
 ) -> dict[str, pd.DataFrame]:
-    """Run Protocol-4 BUSH-MEG oracle/debug alignment analyses.
+    """Run BUSH-MEG alignment diagnostics with evaluation-label access.
 
     Parameters
     ----------
     include_oracle:
         Must be ``True``. This explicit gate prevents accidental inclusion of
-        Protocol-4 target-label leakage in normal BUSH-MEG benchmarks.
+        target-label leakage in normal BUSH-MEG benchmarks.
     """
 
     if not include_oracle:
         raise ValueError(
-            "Protocol-4 oracle alignment is a debug upper bound and requires "
+            "Oracle alignment uses scored target labels and requires "
             "include_oracle=True or the CLI flag --include-oracle."
         )
 
@@ -265,6 +265,7 @@ def run_bushmeg_protocol4_oracle(
             {
                 "config_path": str(config),
                 "methods": list(requested_methods),
+                **oracle_metadata("alignment_debug"),
                 "protocol_category": PROTOCOL4_CATEGORY,
                 "protocol_name": PROTOCOL4_NAME,
                 "protocol_note": PROTOCOL4_NOTE,
@@ -290,28 +291,27 @@ def run_bushmeg_protocol4_oracle(
     }
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description=(
-            "Run BUSH-MEG Protocol-4 oracle/debug target-calibrated alignment. "
-            "This is an upper bound and is not valid for zero-calibration benchmark claims."
-        )
-    )
+# Historical Python API and CLI keep their original defaults and output paths.
+run_bushmeg_protocol4_oracle = run_alignment_debug
+
+
+def add_run_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("config", type=Path, help="BUSH-MEG source_loso config file.")
     parser.add_argument("--out-dir", type=Path, default=Path("results/bush_meg/protocol4_oracle"))
     parser.add_argument("--methods", default=",".join(DEFAULT_PROTOCOL4_METHODS))
-    parser.add_argument("--include-oracle", action="store_true", help="Required safety gate for Protocol-4 target-label leakage.")
+    parser.add_argument("--include-oracle", action="store_true", required=True, help="Allow the alignment to use scored target labels.")
     parser.add_argument("--alignment-anchor-mode", default="class_mean")
     parser.add_argument("--alignment-components", default="64")
     parser.add_argument("--alignment-repetition-cap", default="16")
     parser.add_argument("--set", dest="overrides", action="append", default=[], help="Extra dotted config override passed to source_loso.")
-    args = parser.parse_args(argv)
 
+
+def run_from_args(args: argparse.Namespace) -> int:
     repetition_cap: str | None = args.alignment_repetition_cap
     if str(repetition_cap).strip().lower() in {"", "none", "null"}:
         repetition_cap = None
 
-    outputs = run_bushmeg_protocol4_oracle(
+    outputs = run_alignment_debug(
         args.config,
         include_oracle=args.include_oracle,
         methods=args.methods,
@@ -323,15 +323,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     summary = outputs["summary"]
     if summary.empty:
-        print(f"Wrote empty Protocol-4 oracle summary to {args.out_dir / 'summary.csv'}")
+        print(f"Wrote empty oracle alignment summary to {args.out_dir / 'summary.csv'}")
         return 0
     if "balanced_accuracy" in summary.columns:
         print(
-            "Protocol-4 oracle/debug mean balanced accuracy: "
+            "oracle alignment mean balanced accuracy: "
             f"{float(pd.to_numeric(summary['balanced_accuracy'], errors='coerce').mean()):.6f}"
         )
-    print(f"Wrote Protocol-4 oracle/debug outputs to {args.out_dir}")
+    print(f"Wrote oracle alignment outputs to {args.out_dir}")
     return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_run_arguments(parser)
+    return run_from_args(parser.parse_args(argv))
 
 
 if __name__ == "__main__":

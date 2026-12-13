@@ -107,6 +107,12 @@ Use `neureptrace --list-commands` to inspect the grouped command inventory, or
 `neureptrace help <command>` to open command-specific help without remembering
 whether a workflow also has a direct console-script entry point.
 
+For [BUSH-MEG oracle diagnostics](docs/bushmeg-paired-oracle-diagnostics.md),
+run `neureptrace bushmeg-oracle --help`. Choose `full_access` for the
+manuscript oracle O, `alignment_debug` for configurable alignment methods,
+or `matched_overlap` to measure the effect of trial reuse. The paper's
+held-out P4 comparison runs separately in `bushmeg_protocol_controls`.
+
 ## Quickstart
 
 Paper-facing benchmark manifest snapshots live in

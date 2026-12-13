@@ -813,22 +813,37 @@ def test_protocol3_rejects_overlapping_calibration_evaluation_rows() -> None:
         )
 
 
-def test_protocol4_only_runs_when_include_oracle_is_supplied() -> None:
+@pytest.mark.parametrize("selector", ["O", "4"])
+def test_oracle_only_runs_when_include_oracle_is_supplied(selector) -> None:
     with pytest.raises(ValueError, match="requires --include-oracle"):
         _selected_methods(
             all_protocols={},
             methods="oracle_mcca_class_mean",
-            protocols="4",
+            protocols=selector,
             include_oracle=False,
         )
 
     selected = _selected_methods(
         all_protocols={},
         methods="oracle_target_calibrated_mcca",
-        protocols="4",
+        protocols=selector,
         include_oracle=True,
     )
     assert [spec.method for spec in selected] == ["oracle_target_calibrated_mcca"]
+    metadata = selected[0].metadata()
+    assert metadata["protocol_category"] == 4
+    assert metadata["protocol"] == "O"
+    assert metadata["oracle_mode"] == "alignment_debug"
+    assert metadata["generalization_estimate"] is False
+    assert metadata["uses_target_labels_for_scoring_only"] is False
+
+
+def test_oracle_alignment_group_preserves_historical_selection() -> None:
+    config = load_config("configs/bush_meg/all_protocols.yml")["all_protocols"]
+    current = _selected_methods(all_protocols=config, methods="oracle_alignment_debug", protocols="O", include_oracle=True)
+    archived = _selected_methods(all_protocols=config, methods="protocol4_oracle_debug", protocols="4", include_oracle=True)
+    assert len(current) == 3
+    assert current == archived
 
 
 def test_all_selection_excludes_protocol4_without_oracle_flag() -> None:
