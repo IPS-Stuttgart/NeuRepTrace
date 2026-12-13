@@ -118,10 +118,6 @@ check_untyped_defs = true
 [tool.ruff]
 line-length = 180
 
-[tool.ruff.lint]
-# Preserve the pre-0.16 default rule set across Ruff upgrades.
-select = ["E4", "E7", "E9", "F"]
-
 [tool.isort]
 profile = "black"
 
