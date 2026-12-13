@@ -22,6 +22,9 @@ nav:
     - Foundation Model Features: foundation-model-features.md
     - Benchmarking: benchmarking.md
     - Neural Epoch Decoders: neural-decoders.md
+    - Signal Processing and Augmentation: signal-pipeline.md
+    - Pretrained Encoders: brain-backbones.md
+    - Training and Caching Probes: brain-probe.md
     - BUSH-MEG Oracle Diagnostics: bushmeg-paired-oracle-diagnostics.md
     - BUSH-MEG Alignment Diagnostics: protocol4-bushmeg-oracle.md
     - BUSH-MEG Source Pseudotrials: bush_meg_source_pseudotrials.md

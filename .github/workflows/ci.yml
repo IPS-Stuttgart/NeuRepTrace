@@ -95,7 +95,7 @@ jobs:
                   OPENBLAS_NUM_THREADS: "1"
               run: |
                   python -c "from braindecode import EEGClassifier"
-                  python -m pytest -q tests/test_brain_models.py tests/test_neural_decode.py
+                  python -m pytest -q tests/test_brain_models.py tests/test_neural_decode.py tests/test_neural_transfer.py tests/test_signal_pipeline.py tests/test_brain_backbones.py tests/test_brain_probe.py
 
     docs:
         name: Documentation

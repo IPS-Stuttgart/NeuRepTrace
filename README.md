@@ -35,9 +35,13 @@ NeuRepTrace currently provides tools for:
 - calibrated classification metrics, including Brier score and expected
   calibration error;
 - calibration-aware reports and reliability-bin diagnostics;
-- optional [Braindecode models](docs/neural-decoders.md) for source-only and
-  within-subject evaluation, including EEGNet, ShallowNet, BaseNet, EEGNeX,
-  EEGTCNet, CTNet, ATCNet and FBCNet on M/EEG epochs;
+- optional [Braindecode models](docs/neural-decoders.md) for cross-subject
+  and within-subject evaluation with paired target budgets and temperature
+  calibration, including EEGNet, ShallowNet, BaseNet, EEGNeX, EEGTCNet,
+  CTNet, ATCNet and FBCNet;
+- configurable [epoch processing and training augmentation](docs/signal-pipeline.md);
+- [BrainOmni, MEG-XL, MEG-GPT, CBraMod and EEGPT](docs/brain-backbones.md)
+  with [cached frozen probes, fine-tuning and random controls](docs/brain-probe.md);
 - standard decoder baselines, including logistic regression, LDA, and
   calibrated linear SVM;
 - grouped cross-validation for session- or run-aware benchmarks; and
