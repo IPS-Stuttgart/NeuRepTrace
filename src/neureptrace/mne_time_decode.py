@@ -106,6 +106,7 @@ SOURCE_ALIGNMENT_RUN_TARGET_PROJECTIONS = (
     "target_calibration",
     "oracle_target_calibrated",
 )
+FOLD_LOCAL_TARGET_PROJECTIONS = tuple(value for value in SOURCE_ALIGNMENT_RUN_TARGET_PROJECTIONS if not value.startswith("pseudo"))
 CLASS_PRIOR_CORRECTION_CHOICES = ("none", "train_uniform")
 CLASS_PRIOR_CORRECTION_RUN_CHOICES = (*CLASS_PRIOR_CORRECTION_CHOICES, "train-uniform")
 SOURCE_CALIBRATION_CHOICES = (
@@ -3912,9 +3913,63 @@ def run_time_resolved_decode(
     return results
 
 
-def main() -> None:
+def _add_target_adaptation_arguments(parser: argparse.ArgumentParser) -> None:
+    """Expose pseudo-label and DANN settings only on the base decoder."""
+    parser.add_argument(
+        "--pseudo-label-self-training",
+        action="store_true",
+        help=(
+            "Category-2 unlabeled target adaptation: iteratively add high-confidence "
+            "held-out target predictions as pseudo-labels and refit the classifier."
+        ),
+    )
+    parser.add_argument(
+        "--pseudo-label-confidence-threshold",
+        type=float,
+        default=0.90,
+        help="Minimum predicted probability required before a held-out target row is pseudo-labeled.",
+    )
+    parser.add_argument(
+        "--pseudo-label-max-iterations",
+        type=int,
+        default=5,
+        help="Maximum pseudo-label/refit iterations per outer fold and time window.",
+    )
+    parser.add_argument(
+        "--pseudo-label-min-new",
+        type=int,
+        default=1,
+        help="Stop when fewer than this many new target rows enter the pseudo-labeled set.",
+    )
+    parser.add_argument("--dann-hidden-units", type=int, default=64, help="Hidden units in the DANN feature/domain MLP.")
+    parser.add_argument("--dann-embedding-dim", type=int, default=32, help="Shared DANN embedding dimension.")
+    parser.add_argument("--dann-max-epochs", type=int, default=80, help="Maximum DANN training epochs per outer fold and time window.")
+    parser.add_argument("--dann-batch-size", type=int, default=128, help="DANN source/target minibatch size.")
+    parser.add_argument("--dann-learning-rate", type=float, default=1e-3, help="DANN AdamW learning rate.")
+    parser.add_argument("--dann-weight-decay", type=float, default=1e-4, help="DANN AdamW weight decay.")
+    parser.add_argument("--dann-domain-loss-weight", type=float, default=0.1, help="DANN domain-adversarial loss weight.")
+    parser.add_argument("--dann-validation-fraction", type=float, default=0.1, help="Source-only validation fraction for DANN early stopping.")
+    parser.add_argument("--dann-patience", type=int, default=10, help="DANN source-validation early stopping patience.")
+    parser.add_argument("--dann-dropout", type=float, default=0.1, help="DANN dropout probability.")
+    parser.add_argument("--dann-random-state", type=int, default=13, help="DANN random seed.")
+    parser.add_argument("--dann-device", default="auto", help="DANN torch device: auto, cpu, cuda, cuda:0, etc.")
+
+
+def _run_cli(*, fold_local: bool) -> None:
+    """Share the input and output arguments without changing the active decoder globally."""
+    if fold_local:
+        from neureptrace.mne_time_decode_foldlocal import run_time_resolved_decode as decode
+    else:
+        decode = run_time_resolved_decode
+
     parser = argparse.ArgumentParser(
-        description="Run calibrated time-resolved decoding on MNE Epochs FIF or FieldTrip raw MATLAB input."
+        description="Run calibrated time-resolved decoding on MNE Epochs FIF or FieldTrip raw MATLAB input.",
+        epilog=(
+            "Normalization is fitted inside each training fold. For the MNE backend, pseudo-label self-training "
+            "or DANN, use neureptrace mne-time-decode-base."
+            if fold_local
+            else None
+        ),
     )
     parser.add_argument("--epochs", type=Path, required=True, help="Input MNE Epochs FIF file or FieldTrip raw MATLAB .mat file.")
     parser.add_argument(
@@ -3932,7 +3987,7 @@ def main() -> None:
         default=",".join(map(str, FIELDTRIP_DEFAULT_ROOT_PATH)),
         help="Comma-separated path to the FieldTrip raw struct inside a MATLAB file. Default: data,0.",
     )
-    parser.add_argument("--fieldtrip-label-base", type=int, default=1, help="Label base used by trialinfo labels in FieldTrip input.")
+    parser.add_argument("--fieldtrip-label-base", type=float, default=1.0, help="Subtract this value from numeric trialinfo labels for FieldTrip MAT input.")
     parser.add_argument(
         "--fieldtrip-no-trim-overlong-labels",
         action="store_true",
@@ -3953,7 +4008,7 @@ def main() -> None:
     parser.add_argument("--step-ms", type=float, default=10.0)
     parser.add_argument("--n-splits", type=int, default=5)
     parser.add_argument("--max-iter", type=int, default=1000)
-    parser.add_argument("--decoder", choices=TIME_DECODE_DECODER_CLI_CHOICES, default="logistic")
+    parser.add_argument("--decoder", choices=DECODER_CLI_CHOICES if fold_local else TIME_DECODE_DECODER_CLI_CHOICES, default="logistic")
     parser.add_argument("--emission-mode", choices=EMISSION_RUN_CHOICES, default="calibrated")
     parser.add_argument("--feature-preprocessor", choices=FEATURE_PREPROCESSOR_RUN_CHOICES, default="none")
     parser.add_argument(
@@ -3996,49 +4051,17 @@ def main() -> None:
         help="Shuffle training labels inside each outer fold as a deterministic null control. Test labels and splits stay unchanged.",
     )
     parser.add_argument("--label-shuffle-seed", type=int, default=13, help="Seed for --label-shuffle-control.")
-    parser.add_argument(
-        "--pseudo-label-self-training",
-        action="store_true",
-        help=(
-            "Category-2 unlabeled target adaptation: iteratively add high-confidence "
-            "held-out target predictions as pseudo-labels and refit the classifier."
-        ),
-    )
-    parser.add_argument(
-        "--pseudo-label-confidence-threshold",
-        type=float,
-        default=0.90,
-        help="Minimum predicted probability required before a held-out target row is pseudo-labeled.",
-    )
-    parser.add_argument(
-        "--pseudo-label-max-iterations",
-        type=int,
-        default=5,
-        help="Maximum pseudo-label/refit iterations per outer fold and time window.",
-    )
-    parser.add_argument(
-        "--pseudo-label-min-new",
-        type=int,
-        default=1,
-        help="Stop when fewer than this many new target rows enter the pseudo-labeled set.",
-    )
-    parser.add_argument("--dann-hidden-units", type=int, default=64, help="Hidden units in the DANN feature/domain MLP.")
-    parser.add_argument("--dann-embedding-dim", type=int, default=32, help="Shared DANN embedding dimension.")
-    parser.add_argument("--dann-max-epochs", type=int, default=80, help="Maximum DANN training epochs per outer fold and time window.")
-    parser.add_argument("--dann-batch-size", type=int, default=128, help="DANN source/target minibatch size.")
-    parser.add_argument("--dann-learning-rate", type=float, default=1e-3, help="DANN AdamW learning rate.")
-    parser.add_argument("--dann-weight-decay", type=float, default=1e-4, help="DANN AdamW weight decay.")
-    parser.add_argument("--dann-domain-loss-weight", type=float, default=0.1, help="DANN domain-adversarial loss weight.")
-    parser.add_argument("--dann-validation-fraction", type=float, default=0.1, help="Source-only validation fraction for DANN early stopping.")
-    parser.add_argument("--dann-patience", type=int, default=10, help="DANN source-validation early stopping patience.")
-    parser.add_argument("--dann-dropout", type=float, default=0.1, help="DANN dropout probability.")
-    parser.add_argument("--dann-random-state", type=int, default=13, help="DANN random seed.")
-    parser.add_argument("--dann-device", default="auto", help="DANN torch device: auto, cpu, cuda, cuda:0, etc.")
+    if not fold_local:
+        _add_target_adaptation_arguments(parser)
     parser.add_argument(
         "--time-decode-backend",
-        choices=TIME_DECODE_BACKEND_CHOICES,
+        choices=("auto", "sklearn") if fold_local else TIME_DECODE_BACKEND_CHOICES,
         default="auto",
-        help="Implementation backend. auto uses mne.decoding.SlidingEstimator for same-time decoding and sklearn for temporal train-window decoding.",
+        help=(
+            "Fold-local decoding uses sklearn for both auto and sklearn."
+            if fold_local
+            else "Implementation backend. auto uses mne.decoding.SlidingEstimator for same-time decoding and sklearn for temporal train-window decoding."
+        ),
     )
     parser.add_argument(
         "--class-prior-correction",
@@ -4105,7 +4128,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--alignment-target-projection",
-        choices=SOURCE_ALIGNMENT_RUN_TARGET_PROJECTIONS,
+        choices=FOLD_LOCAL_TARGET_PROJECTIONS if fold_local else SOURCE_ALIGNMENT_RUN_TARGET_PROJECTIONS,
         default="group_projection",
         help=(
             "Held-out target projection mode. group_projection is the benchmark-valid strict source-only mode; "
@@ -4154,21 +4177,12 @@ def main() -> None:
             "fold-local temporal augmentation and fits one model."
         ),
     )
-    parser.add_argument(
-        "--fieldtrip-root-path",
-        default="data,0",
-        help="Comma-separated path to the FieldTrip raw struct inside a .mat file. Default: data,0.",
-    )
-    parser.add_argument("--fieldtrip-label-base", type=float, default=1.0, help="Subtract this value from numeric trialinfo labels for FieldTrip MAT input.")
-    parser.add_argument("--fieldtrip-ch-type", default="grad", help="MNE channel type assigned to FieldTrip trial rows.")
-    parser.add_argument(
-        "--fieldtrip-no-trim-overlong-labels",
-        action="store_true",
-        help="Fail instead of trimming overlong FieldTrip channel-level metadata to the trial channel count.",
-    )
     args = parser.parse_args()
+    if fold_local and args.time_decode_backend == "auto":
+        args.time_decode_backend = "sklearn"
+    adaptation_options = {key: value for key, value in vars(args).items() if key.startswith(("pseudo_label_", "dann_"))}
 
-    results = run_time_resolved_decode(
+    results = decode(
         epochs_path=args.epochs,
         dataset_name=args.dataset_name,
         metadata_csv=args.metadata_csv,
@@ -4222,22 +4236,7 @@ def main() -> None:
         alignment_target_calibration_seed=args.alignment_target_calibration_seed,
         label_shuffle_control=args.label_shuffle_control,
         label_shuffle_seed=args.label_shuffle_seed,
-        pseudo_label_self_training=args.pseudo_label_self_training,
-        pseudo_label_confidence_threshold=args.pseudo_label_confidence_threshold,
-        pseudo_label_max_iterations=args.pseudo_label_max_iterations,
-        pseudo_label_min_new=args.pseudo_label_min_new,
-        dann_hidden_units=args.dann_hidden_units,
-        dann_embedding_dim=args.dann_embedding_dim,
-        dann_max_epochs=args.dann_max_epochs,
-        dann_batch_size=args.dann_batch_size,
-        dann_learning_rate=args.dann_learning_rate,
-        dann_weight_decay=args.dann_weight_decay,
-        dann_domain_loss_weight=args.dann_domain_loss_weight,
-        dann_validation_fraction=args.dann_validation_fraction,
-        dann_patience=args.dann_patience,
-        dann_dropout=args.dann_dropout,
-        dann_random_state=args.dann_random_state,
-        dann_device=args.dann_device,
+        **adaptation_options,
     )
     print(f"Wrote {args.out}")
     if args.observations_out is not None:
@@ -4251,6 +4250,11 @@ def main() -> None:
             f"Best {emission_mode_name} mean {args.selection_metric} "
             f"({direction}): {best_value:.3f} at {best_time:.3f}s"
         )
+
+
+def main() -> None:
+    """Run the base MNE time-decoding command."""
+    _run_cli(fold_local=False)
 
 
 if __name__ == "__main__":

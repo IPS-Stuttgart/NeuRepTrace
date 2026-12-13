@@ -41,12 +41,13 @@ neureptrace metadata \
 ```
 
 Hold out complete sessions of one participant. This example uses two
-grouped folds and both emission modes of a linear SVM. The base decoder
-uses no subject-wide normalization here. Keep the participant ID in the
-export so that the downstream analysis can distinguish subjects from sessions.
+grouped folds and both emission modes of a linear SVM. Epoch normalization
+is disabled here. If enabled, the default command fits subject-level
+statistics on each training fold. Keep the participant ID in the export
+so the downstream analysis can distinguish subjects from sessions.
 
 ```bash
-neureptrace mne-time-decode-base \
+neureptrace mne-time-decode \
   --epochs data/nod/sub-01_epo.fif \
   --metadata-csv data/nod/sub-01_metadata_animate.csv \
   --label-column condition \

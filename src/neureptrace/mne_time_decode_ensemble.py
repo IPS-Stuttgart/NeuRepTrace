@@ -20,7 +20,7 @@ from neureptrace.mne_time_decode import (
     RESULT_SUMMARY_METRIC_COLUMNS,
     SOURCE_ALIGNMENT_RUN_ANCHOR_MODES,
     SOURCE_ALIGNMENT_RUN_METHODS,
-    SOURCE_ALIGNMENT_RUN_TARGET_PROJECTIONS,
+    FOLD_LOCAL_TARGET_PROJECTIONS,
     SOURCE_CALIBRATION_RUN_CHOICES,
     DEFAULT_SOURCE_TIME_SELECTION_TIMES,
     SOURCE_TIME_SELECTION_RUN_CHOICES,
@@ -190,6 +190,9 @@ def run_time_resolved_decode(
     baseline-debiased log-probability ensemble.
     """
 
+    if pseudo_label_self_training:
+        raise ValueError("Fold-local decoding cannot use pseudo_label_self_training. Use mne-time-decode-base with a single decoder.")
+
     if not _is_ensemble_decoder(decoder):
         return _run_time_resolved_decode(
             epochs_path=epochs_path,
@@ -240,19 +243,10 @@ def run_time_resolved_decode(
             alignment_target_calibration_seed=alignment_target_calibration_seed,
             label_shuffle_control=label_shuffle_control,
             label_shuffle_seed=label_shuffle_seed,
-            pseudo_label_self_training=pseudo_label_self_training,
-            pseudo_label_confidence_threshold=pseudo_label_confidence_threshold,
-            pseudo_label_max_iterations=pseudo_label_max_iterations,
-            pseudo_label_min_new=pseudo_label_min_new,
         )
 
     if emission_mode != "calibrated":
         raise ValueError("logistic_svm_ensemble is defined for --emission-mode calibrated only.")
-    if pseudo_label_self_training:
-        raise ValueError(
-            "pseudo_label_self_training is not implemented for logistic_svm_ensemble yet; "
-            "run a non-ensemble decoder such as multinomial-logistic-weighted for this category-2 diagnostic."
-        )
 
     source_decoder_requests, source_decoders = _parse_source_decoders(ensemble_source_decoders)
     weights = _parse_weights(ensemble_weights, len(source_decoders))
@@ -611,7 +605,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     parser.add_argument(
         "--alignment-target-projection",
-        choices=SOURCE_ALIGNMENT_RUN_TARGET_PROJECTIONS,
+        choices=FOLD_LOCAL_TARGET_PROJECTIONS,
         default="group_projection",
         help=(
             "Projection used for held-out subjects. group_projection is the benchmark-valid strict source-only mode; "

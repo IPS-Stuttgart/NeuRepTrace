@@ -77,19 +77,22 @@ column and `block_columns=["hand"]` when the design permits it.
 
 ## MNE time decoding
 
-For the MNE command-line workflow, use
-`neureptrace mne-time-decode-base --normalization none` or its focused
-equivalent `neureptrace-mne-time-decode-base --normalization none`.
-This skips whole-subject normalization. In Python, the
-`neureptrace.mne_time_decode_foldlocal` module supports fitting normalization
-inside each outer training fold. The calibrated logistic/linear-SVM probability
-ensemble is available as `neureptrace-mne-time-decode-ensemble` and
-`neureptrace mne-time-decode-ensemble`.
-
-For same-time decoding, the base decoder uses `mne.decoding.SlidingEstimator`
-over NeuRepTrace's windowed feature tensors by default. The previous
-hand-written per-window estimator loop remains available as
-`--time-decode-backend sklearn` for historical comparisons and fallback runs.
+- **Fold-local decoding.** `neureptrace mne-time-decode` and
+  `neureptrace-mne-time-decode` use
+  `neureptrace.mne_time_decode_foldlocal.run_time_resolved_decode`.
+  The command uses scikit-learn for both `auto` and `sklearn`. It fits
+  subject-level normalization statistics inside each outer training fold.
+- **Base decoding.** `neureptrace mne-time-decode-base` supports the MNE
+  backend, pseudo-label self-training and domain-adversarial neural networks
+  (DANN). The default `auto` selects MNE's `SlidingEstimator` for ordinary
+  same-time decoding and scikit-learn for target adaptation. Use
+  `--normalization none` to avoid fitting subject-wide statistics before
+  splitting. Both adaptation methods use held-out target features, which
+  changes the transfer protocol.
+- **Probability ensemble.** Use `neureptrace mne-time-decode-ensemble`
+  with `--decoder logistic-svm-ensemble` for calibrated logistic and
+  linear-SVM probabilities on matched folds. A single decoder uses the
+  same fold-local implementation as the default command.
 
 ## Reusable table APIs
 

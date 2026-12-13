@@ -1573,8 +1573,7 @@ def run_time_resolved_decode(
 def main() -> None:
     """Run the existing MNE time-decode CLI with fold-local normalization."""
 
-    _base.run_time_resolved_decode = run_time_resolved_decode
-    _base.main()
+    _base._run_cli(fold_local=True)
 
 
 if __name__ == "__main__":

@@ -139,11 +139,12 @@ before a paper-facing analysis.
 
 For a single participant with labels in a separate events CSV, see the
 [MNE session benchmark](benchmarking.md#nod-animateinanimate-pilot).
-It uses `neureptrace mne-time-decode-base --normalization none`. If
-`mne-time-decode` fails on the unsupported `pseudo_label_self_training`
-argument, the base command with normalization disabled avoids that issue.
-When a study requires fitted subject normalization, use the
-[fold-local Python implementation](api-overview.md#mne-time-decoding).
+Use `neureptrace mne-time-decode` for fold-local decoding. The default
+leaves epoch normalization off. With `--normalization subject_z`, the
+decoder fits channel means and standard deviations on each training fold
+and applies them to the corresponding held-out trials. The
+[MNE command guide](api-overview.md#mne-time-decoding) covers other
+backends and target adaptation.
 
 To combine logistic regression and a linear SVM on the same kind of input,
 use the ensemble command. Supply one events row per epoch in recording order.

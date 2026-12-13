@@ -200,17 +200,18 @@ neureptrace benchmark \
 
 ### Decode one participant
 
-This example holds out sessions within one participant. The base command
-uses no subject-wide epoch normalization. Keep the participant identifier
-in the forecast file so sessions cannot be mistaken for people.
+This example holds out sessions within one participant. The default command
+fits any requested subject-level normalization on the training folds.
+Keep the participant identifier in the forecast file so sessions cannot
+be mistaken for people.
 
 ```bash
-neureptrace mne-time-decode-base \
+neureptrace mne-time-decode \
   --epochs path/to/sub-01_epo.fif \
   --metadata-csv path/to/sub-01_events.csv \
   --label-column stim_is_animate \
   --group-column session \
-  --normalization none --subject sub-01 \
+  --subject sub-01 \
   --out results/nod_sub-01_animate.csv \
   --observations-out results/nod_sub-01_animate_observations.csv
 
