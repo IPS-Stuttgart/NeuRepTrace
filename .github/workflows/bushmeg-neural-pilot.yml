@@ -12,7 +12,7 @@ permissions:
 
 jobs:
     pilot:
-        runs-on: [self-hosted, Linux, X64, nvidia-smi]
+        runs-on: [self-hosted, Linux, X64, nvidia-smi, data-katja-button-press-v1]
         timeout-minutes: 90
         env:
             OMP_NUM_THREADS: "3"
@@ -27,6 +27,16 @@ jobs:
             - uses: actions/setup-python@v7
               with:
                   python-version: "3.12"
+            - name: Check for the cached BUSH-MEG recording files
+              run: |
+                  python - <<'PY'
+                  import os
+                  from pathlib import Path
+                  roots = [Path(os.environ["BUSH_MEG_DATA_DIR"])] if os.getenv("BUSH_MEG_DATA_DIR") else []
+                  for folder in ("/home/github-runner/.cache/datasets", "/mnt/lexar4tb/datasets"):
+                      roots.extend(p.parent for p in Path(folder).glob("**/Part1Data.mat"))
+                  assert any(all((p / f"Part{pid}Data.mat").is_file() for pid in (1, 2, 3)) for p in roots), "Missing local BUSH-MEG cache"
+                  PY
             - name: Prepare an isolated CUDA environment
               shell: bash
               run: |
@@ -42,13 +52,55 @@ jobs:
                   "$tmp/env/bin/python" - <<'PY'
                   import torch, braindecode, numpy, sklearn
                   print("Backend", torch.__version__, braindecode.__version__, numpy.__version__, sklearn.__version__)
-                  assert torch.cuda.device_count() >= 2, "Two GPUs required"
-                  for i in range(2):
-                      assert torch.cuda.mem_get_info(i)[0] > 12 * 1024**3
+                  import os
+                  available = [i for i in range(torch.cuda.device_count()) if torch.cuda.mem_get_info(i)[0] > 14 * 1024**3]
+                  assert available, "No GPU with sufficient free VRAM"
+                  with open(os.environ["GITHUB_ENV"], "a") as stream:
+                      print(f"LEFT_GPU={available[0]}", file=stream)
+                      print(f"RIGHT_GPU={available[-1]}", file=stream)
+                  for i in available:
                       torch.zeros(1, device=f"cuda:{i}")
                   PY
-            - name: Validate main-task splits and fit paired DCT logistic controls
-              run: python experiments/bushmeg_neural_pilot.py
+            - name: Matched 16-way logistic controls
+              run: python experiments/bushmeg_neural_pilot.py baseline
+            - name: Train response-window EEGNet, BaseNet, ShallowNet, CTNet and EEGTCNet
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  CUDA_VISIBLE_DEVICES="$LEFT_GPU" python experiments/bushmeg_neural_pilot.py gpu0 eegnet basenet ctnet &
+                  left=$!
+                  status=0
+                  if [[ "$LEFT_GPU" == "$RIGHT_GPU" ]]; then wait "$left" || status=1; fi
+                  CUDA_VISIBLE_DEVICES="$RIGHT_GPU" python experiments/bushmeg_neural_pilot.py gpu1 shallownet eegtcnet eegnet-shuffle &
+                  right=$!
+                  if [[ "$LEFT_GPU" != "$RIGHT_GPU" ]]; then wait "$left" || status=1; fi
+                  wait "$right" || status=1
+                  exit "$status"
+            - name: Train response-window EEGNeX, ATCNet and FBCNet
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  CUDA_VISIBLE_DEVICES="$LEFT_GPU" python experiments/bushmeg_neural_pilot.py gpu2 eegnex &
+                  left=$!
+                  status=0
+                  if [[ "$LEFT_GPU" == "$RIGHT_GPU" ]]; then wait "$left" || status=1; fi
+                  CUDA_VISIBLE_DEVICES="$RIGHT_GPU" python experiments/bushmeg_neural_pilot.py gpu3 atcnet fbcnet &
+                  right=$!
+                  if [[ "$LEFT_GPU" != "$RIGHT_GPU" ]]; then wait "$left" || status=1; fi
+                  wait "$right" || status=1
+                  exit "$status"
+            - name: Evaluate FBCNet separately on full two-second epochs
+              run: CUDA_VISIBLE_DEVICES="$LEFT_GPU" python experiments/bushmeg_neural_pilot.py full
+            - name: Verify paired results and summarize
+              run: python experiments/bushmeg_neural_pilot.py report
+            - uses: actions/upload-artifact@v7
+              if: always() && env.PILOT_TMP != ''
+              with:
+                  name: bushmeg-neural-pilot-aggregate
+                  path: |
+                      ${{ env.PILOT_TMP }}/scores.csv
+                      ${{ env.PILOT_TMP }}/aggregate-*.csv
+                  if-no-files-found: warn
             - name: Clean temporary environment
               if: always()
               shell: bash

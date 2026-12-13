@@ -63,7 +63,7 @@ def summarize(arm, model, scores, start, window="response"):
     assert len(scores) == len(PARTICIPANTS)
     ba, loss = np.mean(scores, axis=0)
     result = dict(protocol=arm, model=model, window=window, targets=len(scores), train_per_target=576 if arm == "P4" else 1440,
-                  test_per_target=144, balanced_accuracy=ba, log_loss=loss, elapsed_seconds=round(time.monotonic() - start, 2))
+                  test_per_target=144, balanced_accuracy=float(ba), log_loss=float(loss), elapsed_seconds=round(time.monotonic() - start, 2))
     print("AGGREGATE", result, flush=True)
     return result
 
@@ -102,8 +102,103 @@ def raw_epochs(subject, full=False):
     return epochs
 
 
+
+def fit_cell(model, train, labels, test, sfreq, shuffle_groups=None):
+    import torch
+
+    from neureptrace.decoding import BrainDecoder
+
+    if shuffle_groups is not None:
+        labels = labels.copy()
+        rng = np.random.default_rng(SEED)
+        for group in np.unique(shuffle_groups):
+            idx = np.flatnonzero(shuffle_groups == group)
+            labels[idx] = rng.permutation(labels[idx])
+    decoder = BrainDecoder(model, sfreq=sfreq, epochs=EPOCHS, batch_size=64, seed=SEED, device="cuda")
+    decoder.fit(train, labels)
+    p = decoder.predict_proba(test)
+    classes = decoder.classes_
+    del decoder
+    torch.cuda.empty_cache()
+    return classes, p
+
+
+def run_model(cohort, splits, inputs, name, window):
+    sfreq = ft._sampling_frequency(cohort[0].times)
+    scores = []
+    for arm in ("P4", "P1"):
+        start = time.monotonic()
+        values = []
+        for i, (target, split) in enumerate(zip(cohort, splits, strict=True)):
+            test = np.asarray(split["evaluation_indices"])
+            if arm == "P4":
+                pool = np.asarray(split["non_test_indices"])
+                train, labels, groups = inputs[i][pool], target.labels[pool], target.groups[pool]
+            else:
+                others = [j for j in range(len(cohort)) if j != i]
+                train = np.concatenate([inputs[j] for j in others])
+                labels = np.concatenate([cohort[j].labels for j in others])
+                groups = np.concatenate([j * 100 + cohort[j].groups for j in others])
+            assert len(train) == (576 if arm == "P4" else 1440)
+            shuffle = name.endswith("-shuffle")
+            classes, probabilities = fit_cell(name.removesuffix("-shuffle"), train, labels, inputs[i][test], sfreq, groups if shuffle else None)
+            values.append(metrics(target.labels[test], classes, probabilities))
+            del train
+        scores.append(summarize(arm, name, values, start, window))
+    return scores
+
+
+def train(models, output, full=False):
+    import torch
+
+    assert torch.cuda.is_available()
+    cohort, splits = load_cohort()
+    inputs = [raw_epochs(subject, full) for subject in cohort]
+    print("Input dimensions", inputs[0].shape, "epochs", EPOCHS, "seed", SEED, "models", models)
+    rows = []
+    for model in models:
+        rows.extend(run_model(cohort, splits, inputs, model, "full" if full else "response"))
+        write_summary(rows, output)
+
+
+def report(folder):
+    records = []
+    for path in sorted(folder.glob("aggregate-*.csv")):
+        with path.open() as stream:
+            records.extend(csv.DictReader(stream))
+    expected = {"dct-logistic", "eegnet", "eegnet-shuffle", "shallownet", "basenet", "ctnet", "atcnet", "eegnex", "eegtcnet", "fbcnet"}
+    expected_cells = {(arm, model, "response") for arm in ("P1", "P4") for model in expected}
+    expected_cells.update((arm, "fbcnet", "full") for arm in ("P1", "P4"))
+    assert len(records) == len(expected_cells) and {(r["protocol"], r["model"], r["window"]) for r in records} == expected_cells
+    write_summary(records, folder / "scores.csv")
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as stream:
+        print("### BUSH-MEG main task, 16 classes, 6.25% chance\n", file=stream)
+        print("Three target participants, 144 held-out trials each. P1 trains on the other two people (1,440 trials). "
+              "P4 trains on the remaining 576 target trials. The segment split and DCT model follow the paired protocol.\n", file=stream)
+        print("Neural models use 20 epochs, batch size 64 and seed 13. The response interval is 38–330 ms. "
+              "FBCNet on this short interval is sensitive to filter edges. Its full-epoch result uses a different input interval. "
+              "The EEGNet control shuffles training labels within each participant and segment.\n", file=stream)
+        print("| Protocol | Decoder | Window | Mean balanced accuracy | Mean log loss |", file=stream)
+        print("|---|---|---|---:|---:|", file=stream)
+        for r in sorted(records, key=lambda r: (r["protocol"], r["window"], -float(r["balanced_accuracy"]))):
+            print("SCORE", r["protocol"], r["model"], r["window"], r["balanced_accuracy"], r["log_loss"])
+            print(f'| {r["protocol"]} | {r["model"]} | {r["window"]} | {float(r["balanced_accuracy"]):.2%} | {float(r["log_loss"]):.3f} |', file=stream)
+
+
 if __name__ == "__main__":
-    subjects, splits = load_cohort()
-    print("Response shape", raw_epochs(subjects[0]).shape)
-    baseline(subjects, splits)
+    import sys
+
+    stage = sys.argv[1]
+    folder = Path(os.environ["PILOT_TMP"])
+    output = folder / f"aggregate-{stage}.csv"
+    if stage == "baseline":
+        write_summary(baseline(*load_cohort()), output)
+    elif stage == "report":
+        report(folder)
+    elif stage == "full":
+        train(["fbcnet"], output, full=True)
+    elif stage.startswith("gpu"):
+        train(sys.argv[2:], output)
+    else:
+        raise ValueError("Unknown experiment stage")
 
