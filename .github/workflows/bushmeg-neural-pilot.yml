@@ -3,6 +3,9 @@ name: BUSH-MEG neural pilot
 on:
     push:
         branches: [experiment/bushmeg-neural-pilot]
+        paths:
+            - .github/workflows/bushmeg-neural-pilot.yml
+            - experiments/bushmeg_neural_pilot.py
 
 permissions:
     contents: read
@@ -10,27 +13,47 @@ permissions:
 jobs:
     pilot:
         runs-on: [self-hosted, Linux, X64, nvidia-smi]
-        timeout-minutes: 10
+        timeout-minutes: 90
+        env:
+            OMP_NUM_THREADS: "3"
+            MKL_NUM_THREADS: "3"
+            OPENBLAS_NUM_THREADS: "3"
+            PYTHONUNBUFFERED: "1"
+            PIP_DISABLE_PIP_VERSION_CHECK: "1"
         steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
             - uses: actions/setup-python@v7
               with:
-                  python-version: "3.11"
-            - name: Verify cached main-task data and compute availability
+                  python-version: "3.12"
+            - name: Prepare an isolated CUDA environment
               shell: bash
               run: |
                   set -euo pipefail
-                  python - <<'PY'
-                  import os
-                  from importlib.metadata import version, PackageNotFoundError
-                  from pathlib import Path
-                  roots = [Path(os.environ["BUSH_MEG_DATA_DIR"])] if os.getenv("BUSH_MEG_DATA_DIR") else []
-                  for folder in ("/home/github-runner/.cache/datasets", "/mnt/lexar4tb/datasets"):
-                      roots.extend(p.parent for p in Path(folder).glob("**/Part1Data.mat"))
-                  print("MAIN_TASK_FILE_COUNT", max((len(list(p.glob("Part*Data.mat"))) - len(list(p.glob("Part*CueData.mat"))) for p in roots), default=0))
-                  for package in ("torch", "torchaudio", "braindecode", "numpy", "scikit-learn", "mne", "pandas", "scipy"):
-                      try:
-                          print(package, version(package))
-                      except PackageNotFoundError:
-                          print(package, "unavailable")
+                  nvidia-smi --query-gpu=name,driver_version,memory.free --format=csv
+                  tmp=$(mktemp -d "$RUNNER_TEMP/bush-net.XXXXXXXX")
+                  echo "PILOT_TMP=$tmp" >> "$GITHUB_ENV"
+                  python -m venv "$tmp/env"
+                  echo "$tmp/env/bin" >> "$GITHUB_PATH"
+                  "$tmp/env/bin/python" -m pip install -q --upgrade pip
+                  "$tmp/env/bin/python" -m pip install -q torch==2.8.0 torchaudio==2.8.0 braindecode==2.1.0 .
+                  "$tmp/env/bin/python" -m pip check
+                  "$tmp/env/bin/python" - <<'PY'
+                  import torch, braindecode, numpy, sklearn
+                  print("Backend", torch.__version__, braindecode.__version__, numpy.__version__, sklearn.__version__)
+                  assert torch.cuda.device_count() >= 2, "Two GPUs required"
+                  for i in range(2):
+                      assert torch.cuda.mem_get_info(i)[0] > 12 * 1024**3
+                      torch.zeros(1, device=f"cuda:{i}")
                   PY
-                  nvidia-smi --query-gpu=name,memory.free,utilization.gpu --format=csv
+            - name: Validate main-task splits and fit paired DCT logistic controls
+              run: python experiments/bushmeg_neural_pilot.py
+            - name: Clean temporary environment
+              if: always()
+              shell: bash
+              run: |
+                  if [[ "${PILOT_TMP:-}" == "$RUNNER_TEMP"/bush-net.???????? ]]; then
+                    rm -rf -- "$PILOT_TMP"
+                  fi
+
