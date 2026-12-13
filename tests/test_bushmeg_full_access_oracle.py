@@ -7,9 +7,9 @@ import pytest
 from threadpoolctl import threadpool_limits
 
 from neureptrace import bushmeg_full_access_oracle as oracle
+from neureptrace import bushmeg_oracle as cli
 from neureptrace import bushmeg_paired_protocols as paired
 from neureptrace import bushmeg_protocol_features as features
-from neureptrace import bushmeg_task_control_cue as cue
 from neureptrace import bushmeg_task_controls as controls
 
 
@@ -54,7 +54,7 @@ def primary_run(tmp_path, monkeypatch):
 def test_full_access_and_primary_replay_boundaries(tmp_path, primary_run, monkeypatch):
     people, primary, private, output, published = primary_run
     fit_source, score_anchors = oracle.fit_source, oracle.score_anchors
-    fit_whitener, project_eval = features.SubjectFeatures.fit_whitener, cue.project_eval
+    fit_whitener, project_eval = features.SubjectFeatures.fit_whitener, controls.project_eval
     source_fits, target_calls = {}, []
     active = None
     whiten_calls, anchor_calls = [], []
@@ -111,15 +111,18 @@ def test_full_access_and_primary_replay_boundaries(tmp_path, primary_run, monkey
     monkeypatch.setattr(oracle, "fit_source", source_trace)
     monkeypatch.setattr(oracle, "score_anchors", score_trace)
     monkeypatch.setattr(features.SubjectFeatures, "fit_whitener", whiten_trace)
-    monkeypatch.setattr(cue, "project_eval", anchor_trace)
-    with threadpool_limits(limits=1):
-        oracle.run(tmp_path, primary, private, output, published)
+    monkeypatch.setattr(controls, "project_eval", anchor_trace)
+    assert cli.main([
+        "full_access", "--cache-dir", str(tmp_path), "--primary", str(primary),
+        "--primary-manifest", str(published), "--private", str(private), "--output", str(output),
+    ]) == 0
     expected_calls = [(p, n) for p in people for n in [128] * len(oracle.SEEDS) + [720]]
     assert target_calls == expected_calls
     assert whiten_calls == anchor_calls == [p for p, _ in expected_calls]
     summary = oracle.read(output)
     receipts = [oracle.read(private / f"full-access-oracle-{p}.json") for p in people]
     assert summary["protocol"] == "O" and summary["generalization_estimate"] is False
+    assert summary["oracle_mode"] == "full_access"
     assert summary["source_trials_per_fold"] == 1440
     assert summary["target_fit_trials"] == 720
     assert summary["target_scored_trials"] == summary["target_reused_trials"] == 144
@@ -130,13 +133,17 @@ def test_full_access_and_primary_replay_boundaries(tmp_path, primary_run, monkey
     lo, hi = np.percentile(values[draws].mean(axis=1), [2.5, 97.5])
     assert summary["balanced_accuracy_percent"] == {"n": len(people), "mean": values.mean(), "lower95": lo, "upper95": hi}
     for p, receipt in zip(people, receipts):
+        assert receipt["oracle_mode"] == "full_access"
         assert receipt["target"] == p
         assert receipt["target_fit_indices"] == list(range(720))
         assert receipt["evaluation_indices"] == oracle.read(primary / "manifests" / f"part-{p}.json")["evaluation_indices"]
     for field in ("target_fit_indices", "evaluation_indices", "target", "input_sha256"):
         assert field not in summary
     with pytest.raises(FileExistsError, match="refusing to overwrite"):
-        oracle.run(tmp_path, primary, private, output, published)
+        oracle.main([
+            "--cache-dir", str(tmp_path), "--primary", str(primary),
+            "--primary-manifest", str(published), "--private", str(private), "--output", str(output),
+        ])
 
 
 def test_tampering_fails_without_new_receipts_or_aggregate(tmp_path, primary_run):
@@ -174,21 +181,39 @@ def test_matched_overlap_alias_keeps_historical_output(tmp_path, monkeypatch):
         synthetic_cache(tmp_path, p)
     monkeypatch.setattr(controls, "PARTICIPANTS", people)
     assert controls.oracle_record is controls.matched_overlap_record
-    calls = []
+    target = features.load_subject(tmp_path, 1)
+    manifest = paired.freeze_target_split(target, (8,), controls.SEEDS)
+    evaluation = np.asarray(manifest["evaluation_indices"])
+    calibration = np.asarray(manifest["cells"][0]["calibration_indices"])
+    assert len(calibration) == 128 and not np.intersect1d(calibration, evaluation).size
+    normalization_calls = []
 
-    def record(target, manifest, source):
-        calls.append(int(target.participant))
-        return {"status": "ok", "k": 1, "overlap_pp": 80.0}
+    def trace_normalization(subject, rows):
+        np.testing.assert_array_equal(rows, calibration)
+        normalization_calls.append(int(subject.participant))
+        return paired.fit_normalization(subject, rows)
 
-    monkeypatch.setattr(controls, "matched_overlap_record", record)
+    def fixed_halves(indices, labels, intervals, seed):
+        np.testing.assert_array_equal(indices, evaluation)
+        # Each synthetic block includes all sixteen classes exactly once.
+        return 1, indices[:16], indices[16:32]
+
+    monkeypatch.setattr(controls, "fit_normalization", trace_normalization)
+    monkeypatch.setattr(controls, "independent_halves", fixed_halves)
     with threadpool_limits(limits=1):
-        for stage in ("oracle", "matched_overlap"):
-            controls.run(tmp_path, tmp_path / stage, [1], stage)
-    assert calls == [1, 1]
+        common = ["--cache-dir", str(tmp_path), "--targets", "1"]
+        controls.main(["--stage", "oracle", *common, "--output-dir", str(tmp_path / "oracle")])
+        assert cli.main(["matched_overlap", *common, "--output-dir", str(tmp_path / "matched_overlap")]) == 0
+    assert normalization_calls == [1, 1]
     old = oracle.read(tmp_path / "oracle" / "oracle-1.json")
     new = oracle.read(tmp_path / "matched_overlap" / "oracle-1.json")
     old.pop("elapsed_seconds")
     new.pop("elapsed_seconds")
     assert old == new
+    assert new["subsets"] == [evaluation[:16].tolist(), evaluation[16:32].tolist()]
+    (aa, ab), (ba, bb) = new["balanced_accuracy"]
+    assert new["overlap_pp"] == pytest.approx(50 * (aa + bb - ab - ba))
     assert new["stage"] == "oracle"
+    assert new["protocol"] == "O" and new["generalization_estimate"] is False
+    assert new["oracle_mode"] == "matched_overlap"
     assert not (tmp_path / "matched_overlap" / "full-access-oracle-1.json").exists()

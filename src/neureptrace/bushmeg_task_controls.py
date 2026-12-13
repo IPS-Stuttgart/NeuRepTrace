@@ -13,7 +13,8 @@ from sklearn.exceptions import ConvergenceWarning
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import balanced_accuracy_score
 
-from neureptrace.bushmeg_paired_protocols import PARTICIPANTS, _training_rms, _write_json, freeze_target_split
+from neureptrace.bushmeg_oracle import oracle_metadata
+from neureptrace.bushmeg_paired_protocols import PARTICIPANTS, _write_json, fit_normalization, freeze_target_split, source_features, source_fold
 from neureptrace.bushmeg_protocol_features import fit_source_template, load_subject
 from neureptrace.bushmeg_task_control_features import load_pre
 from neureptrace.decoding.hyperalignment import fit_projection_to_hyperalignment, transform_with_projection
@@ -132,21 +133,25 @@ def project_eval(x_train, y_train, x_eval, classes, template):
     return transform_with_projection(x_eval, mapping)
 
 
-def core_score(target, rows, evaluation, y_train, source):
+def aligned_accuracy(x_train, y_train, x_eval, y_eval, source):
+    """Fit the map from the specified anchors and score the fixed source decoder."""
     template, classes, model = source
-    white = target.fit_whitener(rows)
-    x_train = target.transform(white, rows)
-    scale = _training_rms(x_train)
-    x_train = np.asarray(x_train / scale, dtype=np.float64)
+    projected = project_eval(x_train, y_train, x_eval, classes, template)
+    return float(balanced_accuracy_score(y_eval, model.predict(projected)))
+
+
+def core_score(target, rows, evaluation, y_train, source):
+    _, classes, _ = source
+    white, scale, train = fit_normalization(target, rows)
+    x_train = np.asarray(train, dtype=np.float64)
     x_eval = np.asarray(target.transform(white, evaluation) / scale, dtype=np.float64)
-    x_projected = project_eval(x_train, y_train, x_eval, classes, template)
     # Match the primary target-full centering and its unpenalized intercept.
     center = np.stack([x_train[y_train == c].mean(axis=0) for c in classes]).mean(axis=0)
     target_only = decoder(x_train - center, y_train)
     y_eval = target.labels[evaluation]
     return {
         "target_full": float(balanced_accuracy_score(y_eval, target_only.predict(x_eval - center))),
-        "source_aligned": float(balanced_accuracy_score(y_eval, model.predict(x_projected))),
+        "source_aligned": aligned_accuracy(x_train, y_train, x_eval, y_eval, source),
     }
 
 
@@ -163,12 +168,14 @@ def matched_overlap_record(target, manifest, source):
     if split is None:
         return {"status": "infeasible", "reason": "No two nonoverlapping samples per class in the held-out segment."}
     k, subset1, subset2 = split
-    white = target.fit_whitener(rows)
-    scale = _training_rms(target.transform(white, rows))
+    # Freeze preprocessing on non-test calibration. Only the anchors vary across halves.
+    white, scale, _ = fit_normalization(target, rows)
     coords = [np.asarray(target.transform(white, e) / scale, dtype=np.float64) for e in (subset1, subset2)]
     labels = [target.labels[subset1], target.labels[subset2]]
-    template, classes, model = source
-    score = np.array([[balanced_accuracy_score(labels[j], model.predict(project_eval(coords[i], labels[i], coords[j], classes, template))) for j in range(2)] for i in range(2)])
+    score = np.array([
+        [aligned_accuracy(coords[i], labels[i], coords[j], labels[j], source) for j in range(2)]
+        for i in range(2)
+    ])
     return {
         "status": "ok",
         "k": k,
@@ -188,20 +195,17 @@ def run(cache, output, targets, stage):
     if stage == "prestim":
         subjects = {p: load_pre(s, cache) for p, s in subjects.items()}
     blocks = {p: randomization_blocks(s) for p, s in subjects.items()} if stage.startswith("shuffle") else {}
-    sources = {}
-    for p, s in subjects.items():
-        raw = s.transform(s.fit_whitener(np.arange(len(s.labels))))
-        sources[p] = raw / _training_rms(raw)
+    sources = source_features(subjects)
     for p in targets:
         started = time.monotonic()
         target = subjects[p]
         manifest = freeze_target_split(target, (8,), SEEDS)
         evaluation = np.array(manifest["evaluation_indices"])
-        y = {q: s.labels for q, s in subjects.items()}
-        intact = None if stage.startswith("shuffle") else fit_source(sources, y, p)
+        source_x, source_y = source_fold(subjects, sources, p)
+        intact = None if stage.startswith("shuffle") else fit_source(source_x, source_y, p)
         records = []
         if stage == "oracle":
-            record = matched_overlap_record(target, manifest, intact)
+            record = {**oracle_metadata("matched_overlap"), **matched_overlap_record(target, manifest, intact)}
         else:
             for cell in manifest["cells"]:
                 seed = cell["seed"]
@@ -210,8 +214,8 @@ def run(cache, output, targets, stage):
                     continue
                 rows = np.array(cell["calibration_indices"])
                 if stage in ("shuffle", "shuffle_full"):
-                    source_labels = {q: shuffle_training(s.labels, blocks[q], np.arange(len(s.labels)), q, seed) for q, s in subjects.items() if q != p}
-                    source = fit_source(sources, source_labels, p)
+                    source_labels = {q: shuffle_training(y, blocks[q], np.arange(len(y)), q, seed) for q, y in source_y.items()}
+                    source = fit_source(source_x, source_labels, p)
                     if stage == "shuffle_full":
                         ytrain = target.labels[rows]
                         rows = shuffled_feature_rows(blocks[p], rows, manifest["non_test_indices"], p, seed)
@@ -232,15 +236,19 @@ def run(cache, output, targets, stage):
         print(f"Finished {stage}, target {p}", flush=True)
 
 
+def add_run_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--targets", type=int, nargs="+", choices=PARTICIPANTS, default=PARTICIPANTS)
+    parser.add_argument("--cache-dir", type=Path, required=True)
+    parser.add_argument("--output-dir", type=Path, required=True)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--stage", choices=("matched_overlap", "oracle", "prestim", "shuffle", "shuffle_full", "postcheck"), required=True,
-        help="matched_overlap (legacy alias: oracle) is the fixed-budget overlap control, not full-access O",
+        help="matched_overlap (legacy alias oracle) runs the fixed-budget E1/E2 control",
     )
-    parser.add_argument("--targets", type=int, nargs="+", choices=PARTICIPANTS, default=PARTICIPANTS)
-    parser.add_argument("--cache-dir", type=Path, required=True)
-    parser.add_argument("--output-dir", type=Path, required=True)
+    add_run_arguments(parser)
     args = parser.parse_args(argv)
     run(args.cache_dir, args.output_dir, args.targets, args.stage)
 

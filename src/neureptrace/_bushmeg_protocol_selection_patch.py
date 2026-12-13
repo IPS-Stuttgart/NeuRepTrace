@@ -32,7 +32,7 @@ def _default_configured_methods(
     return [
         method
         for method, spec in registry.items()
-        if spec.runnable and spec.protocol_category in default_protocols and spec.protocol_category != 4
+        if spec.runnable and spec.protocol_category in default_protocols and spec.protocol_category != all_protocols_module.ORACLE_CATEGORY
     ]
 
 
@@ -88,10 +88,10 @@ def install() -> None:
             spec = registry[method]
             if spec.protocol_category not in requested_protocols:
                 continue
-            if non_oracle and spec.protocol_category == 4:
+            if non_oracle and spec.protocol_category == all_protocols_module.ORACLE_CATEGORY:
                 continue
-            if spec.protocol_category == 4 and not include_oracle:
-                raise ValueError(f"Method {method!r} is Protocol 4 oracle/debug and requires --include-oracle.")
+            if spec.protocol_category == all_protocols_module.ORACLE_CATEGORY and not include_oracle:
+                raise ValueError(f"Method {method!r} is an oracle alignment diagnostic (O) and requires --include-oracle.")
             all_protocols_module.validate_target_label_policy(
                 spec.protocol,
                 uses_target_labels_for_fitting=spec.protocol.uses_target_labels_for_fitting,
@@ -124,8 +124,8 @@ def install() -> None:
             method
             for method in configured
             if registry[method].protocol_category in requested_protocols
-            and not (non_oracle and registry[method].protocol_category == 4)
-            and (include_oracle or registry[method].protocol_category != 4)
+            and not (non_oracle and registry[method].protocol_category == all_protocols_module.ORACLE_CATEGORY)
+            and (include_oracle or registry[method].protocol_category != all_protocols_module.ORACLE_CATEGORY)
         }
 
     all_protocols._selected_methods = _selected_methods

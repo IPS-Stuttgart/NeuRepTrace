@@ -20,7 +20,7 @@ import shutil
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -35,6 +35,9 @@ from neureptrace.metrics import brier_score_multiclass, expected_calibration_err
 RESPONSE_WINDOW_C = (0.088, 0.136, 0.184, 0.232, 0.280)
 DEFAULT_OUT_DIR = Path("results/bush_meg/all_protocols")
 DEFAULT_CONFIG = Path("configs/bush_meg/all_protocols.yml")
+# Numeric selector retained for old configurations and archived CSVs. The
+# manuscript's P4 is a disjoint target-only fit, outside this legacy registry.
+ORACLE_CATEGORY = 4
 
 _PROTOCOL3_SUBJECT_CACHE: dict[str, tuple[Any, Any]] = {}
 
@@ -72,6 +75,9 @@ REGISTRY_AUDIT_COLUMNS = [
     "method",
     "method_family",
     "protocol_category",
+    "protocol",
+    "oracle_mode",
+    "generalization_estimate",
     "protocol_name",
     "uses_source_data",
     "uses_source_labels",
@@ -99,6 +105,9 @@ SUMMARY_COLUMNS = [
     "method",
     "method_family",
     "protocol_category",
+    "protocol",
+    "oracle_mode",
+    "generalization_estimate",
     "protocol_name",
     "uses_source_data",
     "uses_source_labels",
@@ -155,8 +164,16 @@ class ProtocolSpec:
     target_label_use: str
 
     def metadata(self) -> dict[str, Any]:
+        from neureptrace.bushmeg_oracle import oracle_metadata
+
+        access = oracle_metadata("alignment_debug") if self.category == ORACLE_CATEGORY else {
+            "protocol": f"P{self.category}",
+            "oracle_mode": "",
+            "generalization_estimate": True,
+        }
         return {
             "protocol_category": int(self.category),
+            **access,
             "protocol_name": self.name,
             "uses_source_data": bool(self.uses_source_data),
             "uses_source_labels": bool(self.uses_source_labels),
@@ -221,14 +238,14 @@ PROTOCOLS: dict[int, ProtocolSpec] = {
         target_data_use="disjoint_calibration_and_evaluation",
         target_label_use="calibration_labels_plus_scoring_labels",
     ),
-    4: ProtocolSpec(
-        category=4,
+    ORACLE_CATEGORY: ProtocolSpec(
+        category=ORACLE_CATEGORY,
         name="oracle_target_calibrated_debug",
         uses_source_data=True,
         uses_source_labels=True,
         uses_target_data=True,
         uses_target_labels_for_fitting=True,
-        uses_target_labels_for_scoring_only=True,
+        uses_target_labels_for_scoring_only=False,
         target_features_for_fitting_allowed=True,
         calibration_rows_disjoint_from_evaluation=False,
         valid_for_strict_source_only=False,
@@ -347,6 +364,22 @@ class Protocol3FoldAdapterResult:
     skip_reason: str = ""
 
 
+def oracle_row_mask(frame: pd.DataFrame) -> pd.Series:
+    """Identify both legacy category-4 rows and explicitly tagged diagnostics."""
+    protocol = frame.get("protocol", pd.Series("", index=frame.index)).astype("string").fillna("").str.strip().str.upper()
+    mask = protocol.eq("O")
+    if "protocol_category" in frame:
+        category = frame["protocol_category"]
+        # A modern P4 label identifies disjoint target-only training. A bare
+        # numeric 4 in historical all-protocol artifacts means oracle access.
+        legacy = pd.to_numeric(category, errors="coerce").eq(ORACLE_CATEGORY).fillna(False)
+        mask |= legacy & protocol.ne("P4")
+        mask |= category.astype(str).str.strip().str.upper().eq("O")
+    if "debug_upper_bound" in frame:
+        mask |= frame["debug_upper_bound"].astype(str).str.strip().str.lower().isin({"true", "1", "1.0", "yes", "y"})
+    return mask
+
+
 def _protocol_spec(protocol: int | ProtocolSpec) -> ProtocolSpec:
     if isinstance(protocol, ProtocolSpec):
         return protocol
@@ -379,11 +412,11 @@ def validate_protocol_input_use(
     include_oracle: bool = False,
     require_protocol3_split: bool = True,
 ) -> None:
-    """Validate target-data/target-label use against the four-protocol taxonomy."""
+    """Validate target data and label use for P1–P3 and the alignment diagnostic O."""
 
     spec = _protocol_spec(protocol)
-    if spec.category == 4 and not include_oracle:
-        raise ValueError("Protocol 4 oracle/debug methods require --include-oracle.")
+    if spec.category == ORACLE_CATEGORY and not include_oracle:
+        raise ValueError("Oracle alignment diagnostics (O) require --include-oracle.")
 
     if target_features_for_fitting and not spec.target_features_for_fitting_allowed:
         raise ValueError(
@@ -820,7 +853,7 @@ def method_registry(*, include_inventory_blocked: bool = True) -> dict[str, Meth
                 MethodSpec(
                     f"oracle_{method}_{anchor}",
                     "oracle_target_calibrated_alignment",
-                    4,
+                    ORACLE_CATEGORY,
                     "source_loso",
                     _alignment_update(method, anchor_mode=anchor, target_projection="oracle_target_calibrated_alignment"),
                     required_modules=("neureptrace.decoding.source_alignment",),
@@ -856,16 +889,8 @@ def method_registry(*, include_inventory_blocked: bool = True) -> dict[str, Meth
                 required_modules=("neureptrace.decoding.source_alignment",),
             )
         )
-        add(
-            MethodSpec(
-                f"oracle_target_calibrated_{method}",
-                "oracle_target_calibrated_alignment",
-                4,
-                "source_loso",
-                _alignment_update(method, anchor_mode="class_mean", target_projection="oracle_target_calibrated_alignment"),
-                required_modules=("neureptrace.decoding.source_alignment",),
-            )
-        )
+        # The historical alias has its own output path and per-method overrides.
+        add(replace(registry[f"oracle_{method}_class_mean"], method=f"oracle_target_calibrated_{method}"))
 
     for method in ("euclidean", "coral", "target_baseline_covariance", "subject_sensor_covariance"):
         add(
@@ -1050,7 +1075,7 @@ def _parse_protocols(value: str | Sequence[str | int] | None) -> set[int]:
     tokens = _split_csv(value)
     if not tokens:
         return {1, 2, 3}
-    protocols = {int(token) for token in tokens}
+    protocols = {ORACLE_CATEGORY if token.upper() == "O" else int(token) for token in tokens}
     unknown = protocols.difference(PROTOCOLS)
     if unknown:
         raise ValueError(f"Unknown protocol category/categories: {sorted(unknown)}.")
@@ -2766,7 +2791,7 @@ def _normalize_summary(
         protocol_category = int(spec.protocol_category)
         n_calibration_trials = (
             n_target_trials
-            if protocol_category == 4 and pd.notna(n_target_trials)
+            if protocol_category == ORACLE_CATEGORY and pd.notna(n_target_trials)
             else _first_existing(row, ("n_calibration_trials", "n_target_calibration_trials"), 0)
         )
         target_calibration_per_class = _first_existing(row, ("target_calibration_per_class", "few_shot_target_calibration_per_class"))
@@ -2876,10 +2901,10 @@ def _selected_methods(
         spec = registry[method]
         if spec.protocol_category not in requested_protocols:
             continue
-        if non_oracle and spec.protocol_category == 4:
+        if non_oracle and spec.protocol_category == ORACLE_CATEGORY:
             continue
-        if spec.protocol_category == 4 and not include_oracle:
-            raise ValueError(f"Method {method!r} is Protocol 4 oracle/debug and requires --include-oracle.")
+        if spec.protocol_category == ORACLE_CATEGORY and not include_oracle:
+            raise ValueError(f"Method {method!r} is an oracle alignment diagnostic (O) and requires --include-oracle.")
         validate_target_label_policy(
             spec.protocol,
             uses_target_labels_for_fitting=spec.protocol.uses_target_labels_for_fitting,
@@ -2924,8 +2949,8 @@ def _configured_method_names(
         method
         for method in dict.fromkeys(expanded)
         if registry[method].protocol_category in requested_protocols
-        and not (non_oracle and registry[method].protocol_category == 4)
-        and (include_oracle or registry[method].protocol_category != 4)
+        and not (non_oracle and registry[method].protocol_category == ORACLE_CATEGORY)
+        and (include_oracle or registry[method].protocol_category != ORACLE_CATEGORY)
     }
 
 
@@ -3662,7 +3687,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR, help="Directory for unified all-protocol artifacts.")
     parser.add_argument("--participants", default=None, help="Participant ids/ranges, e.g. 1-4,6,8.")
     parser.add_argument("--methods", default=None, help="Comma-separated method ids. Defaults to all runnable Protocol 1/2 methods.")
-    parser.add_argument("--protocols", default=None, help="Comma-separated protocol categories to run. Defaults to 1,2,3.")
+    parser.add_argument("--protocols", default=None, help="Select 1,2,3 or O (alignment debug, legacy selector 4). Defaults to 1,2,3.")
     parser.add_argument("--max-folds", type=int, default=None, help="Maximum outer folds for smoke tests where supported by the underlying runner.")
     parser.add_argument("--participant-limit", type=int, default=None, help="Limit the configured participant list before any data loading/caching.")
     parser.add_argument("--smoke-participants", default=None, help="Participant ids/ranges for tiny smoke runs, applied before loading/caching.")
@@ -3673,8 +3698,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--resume", dest="resume", action="store_true", default=True)
     parser.add_argument("--no-resume", dest="resume", action="store_false")
     parser.add_argument("--n-jobs", type=int, default=1, help="Accepted for interface compatibility; execution is serial.")
-    parser.add_argument("--include-oracle", action="store_true", help="Allow Protocol 4 oracle/debug methods.")
-    parser.add_argument("--non-oracle", action="store_true", help="Exclude Protocol 4 oracle/debug methods even when they are otherwise selected.")
+    parser.add_argument("--include-oracle", action="store_true", help="Allow oracle alignment diagnostics (O).")
+    parser.add_argument("--non-oracle", action="store_true", help="Exclude oracle alignment diagnostics (O) even when selected.")
     parser.add_argument("--include-heavy", dest="include_heavy", action="store_true", help="Allow full-size compute-heavy methods whose config has enabled=false.")
     parser.add_argument("--exclude-heavy", dest="include_heavy", action="store_false", help="Skip compute-heavy methods; this is the default.")
     parser.add_argument("--available-only", action="store_true", help="Run only methods available in this checkout/config and exclude inventory-only methods.")
@@ -3721,7 +3746,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         display_columns = [
             "method",
-            "protocol_category",
+            "protocol",
+            "oracle_mode",
             "implementation_status",
             "skip_reason",
         ]

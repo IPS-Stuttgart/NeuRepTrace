@@ -182,6 +182,26 @@ def test_protocol3_audit_allows_explicitly_skipped_calibration_count(tmp_path) -
     assert "[PASS] Protocol 3 calibration counts equal `k * n_classes`" in text
 
 
+def test_oracle_audit_allows_diagnostic_summary_but_never_ranks_it(tmp_path) -> None:
+    summary = pd.DataFrame([{"method": "legacy", "protocol_category": 4, "outer_test_subject": "1", "balanced_accuracy": 0.99}])
+    _write_artifacts(tmp_path, summary=summary, metadata=summary)
+    report = build_audit_markdown(results_dir=tmp_path, out_path=tmp_path / "audit.md")
+    text = report.read_text(encoding="utf-8")
+    assert "[FAIL] Oracle O rows in the raw summary" in text
+    assert "99.00%" not in text
+
+    leaderboard = pd.DataFrame([
+        {"method": "legacy", "protocol_category": 4, "mean_balanced_accuracy": 0.99, "n_rows": 1},
+        {"method": "held_out", "protocol_category": 4, "protocol": "P4", "mean_balanced_accuracy": 0.60, "n_rows": 1},
+    ])
+    _write_artifacts(tmp_path, summary=summary, metadata=summary, leaderboard=leaderboard)
+    text = build_audit_markdown(results_dir=tmp_path, out_path=report, oracle_debug=True).read_text(encoding="utf-8")
+    assert "[PASS] Oracle O rows in the raw summary" in text
+    assert "[FAIL] Oracle O rows are absent from the leaderboard" in text
+    assert "99.00%" not in text
+    assert "60.00%" in text
+
+
 def test_protocol3_leaderboard_requires_explicit_calibrated_flag(tmp_path) -> None:
     _write_artifacts(
         tmp_path,

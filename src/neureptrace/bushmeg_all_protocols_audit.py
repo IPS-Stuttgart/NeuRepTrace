@@ -8,7 +8,7 @@ from typing import Any
 
 import pandas as pd
 
-from neureptrace.bushmeg_all_protocols import method_registry
+from neureptrace.bushmeg_all_protocols import ORACLE_CATEGORY, method_registry, oracle_row_mask
 from neureptrace.dataset_config import load_config
 
 DEFAULT_CONFIG = Path("configs/bush_meg/all_protocols.yml")
@@ -70,11 +70,11 @@ def _expected_methods(config_path: Path, *, include_oracle: bool) -> set[str]:
     try:
         config = load_config(config_path)
     except FileNotFoundError:
-        return {method for method, spec in registry.items() if spec.runnable and (include_oracle or spec.protocol_category != 4)}
+        return {method for method, spec in registry.items() if spec.runnable and (include_oracle or spec.protocol_category != ORACLE_CATEGORY)}
     groups = ((config.get("all_protocols", {}) or {}).get("method_groups", {}) or {})
     names: list[str] = []
     group_names = (
-        ("protocol4_oracle_debug",)
+        ("oracle_alignment_debug", "protocol4_oracle_debug")
         if include_oracle
         else ("protocol1_source_only", "protocol2_unlabeled_target_adaptive", "protocol3_few_shot_calibrated")
     )
@@ -280,6 +280,10 @@ def _leaderboard_calibrated_failures(leaderboard: pd.DataFrame, *, include_calib
 
 
 def _best_methods(leaderboard: pd.DataFrame, summary: pd.DataFrame) -> list[str]:
+    # Historical leaderboards can contain diagnostics. Never present these as
+    # winners, even when --oracle-debug allows their raw scores in summary.csv.
+    leaderboard = leaderboard.loc[~oracle_row_mask(leaderboard)]
+    summary = summary.loc[~oracle_row_mask(summary)]
     if not leaderboard.empty and {"protocol_category", "method", "mean_balanced_accuracy", "n_rows"}.issubset(leaderboard.columns):
         data = leaderboard.loc[pd.to_numeric(leaderboard["n_rows"], errors="coerce").fillna(0) > 0].copy()
     elif not summary.empty and {"protocol_category", "method", "balanced_accuracy"}.issubset(summary.columns):
@@ -361,6 +365,7 @@ def build_audit_markdown(
         )
     )
     _append_failures(lines, leaderboard_failures)
+    lines.append(_status_line(not oracle_row_mask(leaderboard).any(), "Oracle O rows are absent from the leaderboard."))
 
     if summary.empty:
         lines.append(_status_line(False, "`summary.csv` is missing or empty; row-level protocol checks cannot be completed."))
@@ -368,7 +373,6 @@ def build_audit_markdown(
         protocol = pd.to_numeric(summary.get("protocol_category", pd.Series(dtype=float)), errors="coerce")
         p1 = summary.loc[protocol == 1]
         p2 = summary.loc[protocol == 2]
-        p4 = summary.loc[protocol == 4]
         p1_ok = p1.empty or (
             p1.get("uses_target_data", pd.Series(False, index=p1.index)).map(_bool_like).eq(False).all()
             and p1.get("uses_target_labels_for_fitting", pd.Series(False, index=p1.index)).map(_bool_like).eq(False).all()
@@ -380,7 +384,7 @@ def build_audit_markdown(
         p3_summary_failures = _protocol3_summary_failures(summary)
         p3_prediction_failures = _protocol3_prediction_failures(summary, predictions)
         p3_count_failures = _protocol3_calibration_count_failures(summary)
-        p4_ok = oracle_debug or p4.empty
+        oracle_ok = oracle_debug or not oracle_row_mask(summary).any()
         target_accuracy_columns = [column for column in summary.columns if "target_accuracy" in str(column).lower()]
         target_accuracy_ok = not target_accuracy_columns or not summary[target_accuracy_columns].apply(
             lambda column: column.map(_bool_like)
@@ -399,7 +403,7 @@ def build_audit_markdown(
         _append_failures(lines, p3_prediction_failures)
         lines.append(_status_line(not p3_count_failures, "Protocol 3 calibration counts equal `k * n_classes` for every non-skipped method/fold/k."))
         _append_failures(lines, p3_count_failures)
-        lines.append(_status_line(p4_ok, "Protocol 4 rows are absent from the main leaderboard/output."))
+        lines.append(_status_line(oracle_ok, "Oracle O rows in the raw summary require `--oracle-debug`."))
         lines.append(_status_line(target_accuracy_ok, "No method selected hyperparameters using held-out target accuracy."))
         if target_accuracy_columns:
             lines.append(f"  Target-accuracy-related columns inspected: {', '.join(target_accuracy_columns)}")

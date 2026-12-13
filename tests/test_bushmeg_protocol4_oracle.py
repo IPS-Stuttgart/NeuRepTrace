@@ -1,8 +1,10 @@
+import json
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
+from neureptrace import bushmeg_oracle as cli
 from neureptrace import bushmeg_protocol4_oracle as oracle
 
 
@@ -38,6 +40,9 @@ def test_protocol4_metadata_marks_debug_upper_bound():
     assert metadata["method"] == "oracle_target_calibrated_contrastive"
     assert metadata["alignment_method"] == "contrastive"
     assert metadata["protocol_category"] == 4
+    assert metadata["protocol"] == "O"
+    assert metadata["oracle_mode"] == "alignment_debug"
+    assert metadata["generalization_estimate"] is False
     assert metadata["uses_target_data"] is True
     assert metadata["uses_target_labels_for_fitting"] is True
     assert metadata["uses_target_labels_for_scoring_only"] is False
@@ -120,3 +125,35 @@ def test_protocol4_runner_writes_enriched_outputs(tmp_path: Path, monkeypatch):
     assert summary_csv["valid_for_zero_calibration"].tolist() == [False, False, False]
     assert metadata_csv["uses_target_labels_for_fitting"].tolist() == [True, True, True]
     assert predictions_csv["protocol_name"].unique().tolist() == ["oracle_target_calibrated_alignment"]
+
+    assert oracle.run_bushmeg_protocol4_oracle is oracle.run_alignment_debug
+    for name in ("summary", "predictions", "inner_cv", "method_metadata"):
+        assert outputs[name]["protocol"].unique().tolist() == ["O"]
+        assert outputs[name]["oracle_mode"].unique().tolist() == ["alignment_debug"]
+        assert not outputs[name]["generalization_estimate"].any()
+    provenance = json.loads((tmp_path / "oracle" / "provenance.json").read_text())
+    assert provenance["protocol"] == "O"
+    assert provenance["oracle_mode"] == "alignment_debug"
+    assert provenance["generalization_estimate"] is False
+
+
+def test_alignment_cli_and_legacy_command_share_options(monkeypatch, tmp_path):
+    calls = []
+
+    def record(config, **kwargs):
+        calls.append((config, kwargs))
+        return {"summary": pd.DataFrame()}
+
+    monkeypatch.setattr(oracle, "run_alignment_debug", record)
+    options = [
+        "config.yml", "--include-oracle", "--methods", "mcca,contrastive",
+        "--alignment-repetition-cap", "none", "--set", "decoding.max_iter=5",
+        "--out-dir", str(tmp_path),
+    ]
+    assert cli.main(["alignment_debug", *options]) == 0
+    assert oracle.main(options) == 0
+    assert len(calls) == 2 and calls[0] == calls[1]
+    config, kwargs = calls[0]
+    assert config == Path("config.yml")
+    assert kwargs["include_oracle"] and kwargs["repetition_cap"] is None
+    assert kwargs["methods"] == "mcca,contrastive" and kwargs["overrides"] == ["decoding.max_iter=5"]

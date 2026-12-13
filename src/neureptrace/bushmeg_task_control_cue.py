@@ -1,10 +1,9 @@
 """Utilities for calibration across recordings with potentially overlapping sample clocks."""
 
 import numpy as np
-from sklearn.metrics import balanced_accuracy_score
 
-from neureptrace.bushmeg_paired_protocols import _training_rms
-from neureptrace.bushmeg_task_controls import project_eval
+from neureptrace.bushmeg_paired_protocols import fit_normalization
+from neureptrace.bushmeg_task_controls import aligned_accuracy
 
 
 def possible_clock_overlap(candidate, main_e):
@@ -19,11 +18,11 @@ def score_anchors(cal_target, cal_rows, main, evaluation, source):
     """Fit the target transform on the calibration recording and score the main recording."""
     if cal_target.participant != main.participant or not np.array_equal(cal_target.channels, main.channels):
         raise ValueError("Both recordings must share the participant and channel ordering")
-    template, classes, model = source
-    whitener = cal_target.fit_whitener(cal_rows)
-    anchors = cal_target.transform(whitener, cal_rows)
-    scale = _training_rms(anchors)
-    projected = project_eval(
-        np.asarray(anchors / scale, dtype=np.float64), cal_target.labels[cal_rows], np.asarray(main.transform(whitener, evaluation) / scale, dtype=np.float64), classes, template
+    whitener, scale, anchors = fit_normalization(cal_target, cal_rows)
+    return aligned_accuracy(
+        np.asarray(anchors, dtype=np.float64),
+        cal_target.labels[cal_rows],
+        np.asarray(main.transform(whitener, evaluation) / scale, dtype=np.float64),
+        main.labels[evaluation],
+        source,
     )
-    return float(balanced_accuracy_score(main.labels[evaluation], model.predict(projected)))

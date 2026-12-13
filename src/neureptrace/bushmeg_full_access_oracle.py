@@ -1,8 +1,8 @@
-"""Full-access BUSH-MEG oracle O; deliberately reuses all scored target trials.
+"""Full-access BUSH-MEG oracle O deliberately reuses all 144 scored target trials.
 
-Port of the manuscript's reproducibility/review/full_access_oracle.py
-(blob e1a02de1ae5dbaf36efe9f0a6c41303f7d6288f5).
-This is an aligned-source diagnostic, NOT a generalization estimate.
+This is the maintained implementation of the archived manuscript diagnostic.
+The source classifier stays fixed. The resulting score measures performance
+on trials used to fit target preprocessing and alignment.
 """
 
 import argparse
@@ -16,7 +16,8 @@ import scipy
 import sklearn
 from threadpoolctl import threadpool_limits
 
-from neureptrace.bushmeg_paired_protocols import PARTICIPANTS, _training_rms, _write_json, freeze_target_split
+from neureptrace.bushmeg_oracle import oracle_metadata
+from neureptrace.bushmeg_paired_protocols import PARTICIPANTS, _write_json, freeze_target_split, source_features, source_fold
 from neureptrace.bushmeg_protocol_features import load_subject
 from neureptrace.bushmeg_task_control_cue import score_anchors
 from neureptrace.bushmeg_task_controls import SEEDS, fit_source
@@ -88,20 +89,13 @@ def run(cache_dir, primary, private, output, primary_manifest):
         raise FileExistsError("Use fresh aggregate and receipt paths; refusing to overwrite an earlier run")
     subjects = {p: load_subject(cache_dir, p) for p in PARTICIPANTS}
     splits, references, hashes = verify(primary, subjects, primary_manifest)
-    labels = {p: s.labels for p, s in subjects.items()}
-    sources = {}
-    for p, subject in subjects.items():
-        x = subject.transform(subject.fit_whitener(np.arange(len(subject.labels))))
-        sources[p] = x / _training_rms(x)
+    sources = source_features(subjects)
 
     scores, receipts = [], {}
     for p, target in subjects.items():
         split = splits[p]
         evaluation = np.asarray(split["evaluation_indices"])
-        # Exclude p at the call boundary as well as inside fit_source. Its
-        # all-trial representation above is permitted only as another fold's source.
-        source_x = {q: x for q, x in sources.items() if q != p}
-        source_y = {q: labels[q] for q in source_x}
+        source_x, source_y = source_fold(subjects, sources, p)
         source = fit_source(source_x, source_y, p)
         for cell in split["cells"]:
             rows = np.asarray(cell["calibration_indices"])
@@ -114,7 +108,7 @@ def run(cache_dir, primary, private, output, primary_manifest):
         score = score_anchors(target, all_rows, target, evaluation, source)
         scores.append(100 * score)
         receipts[p] = {
-            "protocol": "O", "generalization_estimate": False, "target": p, "input_sha256": target.sha256, "manifest_sha256": split["manifest_sha256"],
+            **oracle_metadata("full_access"), "target": p, "input_sha256": target.sha256, "manifest_sha256": split["manifest_sha256"],
             "evaluation_sha256": split["evaluation_sha256"], "evaluation_indices": evaluation.tolist(),
             "target_fit_indices": all_rows.tolist(), "balanced_accuracy": score,
         }
@@ -123,7 +117,7 @@ def run(cache_dir, primary, private, output, primary_manifest):
     for p, receipt in receipts.items():
         _write_json(receipt_paths[p], receipt)
     _write_json(output, {
-        "protocol": "O", "diagnostic": "full-access aligned source", "generalization_estimate": False,
+        **oracle_metadata("full_access"), "diagnostic": "full-access aligned source",
         "source_trials_per_fold": 720 * (len(subjects) - 1), "target_fit_trials": 720,
         "target_scored_trials": 144, "target_reused_trials": 144,
         "verified_primary_cells": len(subjects) * len(SEEDS), **hashes,
@@ -133,16 +127,25 @@ def run(cache_dir, primary, private, output, primary_manifest):
     })
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+def add_run_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--cache-dir", type=Path, required=True)
     parser.add_argument("--primary", type=Path, required=True, help="Private primary-k8 run")
     parser.add_argument("--primary-manifest", type=Path, required=True, help="Published paper run_manifest.json")
     parser.add_argument("--private", type=Path, required=True, help="Private directory for per-person receipts")
     parser.add_argument("--output", type=Path, required=True, help="Aggregate diagnostic JSON file")
+
+
+def run_from_args(args: argparse.Namespace) -> int:
     with threadpool_limits(limits=1):
-        run(**vars(parser.parse_args(argv)))
+        run(args.cache_dir, args.primary, args.private, args.output, args.primary_manifest)
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_run_arguments(parser)
+    return run_from_args(parser.parse_args(argv))
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

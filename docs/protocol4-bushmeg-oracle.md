@@ -1,53 +1,42 @@
-# BUSH-MEG Protocol-4 oracle alignment
+# BUSH-MEG alignment diagnostics
 
-`neureptrace-bushmeg-protocol4-oracle` runs BUSH-MEG source-LOSO decoding with
-`oracle_target_calibrated_alignment` enabled.  This is a **debug upper bound**:
-the held-out target subject's scored labels or label-derived anchors are
-available to the alignment transform.
+Use `alignment_debug` to compare source-LOSO projections with access to
+scored target labels or label-derived anchors. The available methods are
+Procrustes, hyperalignment, MCCA and contrastive alignment. The
+[`full_access` mode](bushmeg-paired-oracle-diagnostics.md) reproduces the
+manuscript's O experiment on its frozen split.
 
-Do not mix these rows into Protocol-1 strict source-only or Protocol-2
-zero-label target-adaptive leaderboards.
-
-## Supported oracle alignment methods
-
-The runner can execute the same upper-bound target-projection protocol for:
-
-- `procrustes`
-- `hyperalignment`
-- `mcca`
-- `contrastive`
-
-All four methods use the same explicit `--include-oracle` safety gate and the
-same Protocol-4 metadata tags.
-
-## Example
+## Run the comparison
 
 ```bash
 export BUSH_MEG_DATA_DIR=/path/to/Bush_MEG-Data/MEG-Data
 
-poetry run neureptrace-bushmeg-protocol4-oracle \
+neureptrace bushmeg-oracle alignment_debug \
   configs/bush_meg/protocol4_oracle_response_window_c.yml \
   --include-oracle \
   --methods procrustes,hyperalignment,mcca,contrastive \
-  --out-dir results/bush_meg/protocol4_oracle_response_window_c
+  --out-dir results/bush_meg/alignment_debug
 ```
 
-The command writes one directory per oracle method plus aggregate files:
+The `--include-oracle` flag is required. The legacy command
+`neureptrace-bushmeg-protocol4-oracle` accepts the same options. The Python
+name `run_bushmeg_protocol4_oracle` remains an alias of `run_alignment_debug`.
 
-- `summary.csv`
-- `predictions.csv`
-- `inner_cv.csv`
-- `method_metadata.csv`
-- `provenance.json`
+## Read the results
 
-Every aggregate row is tagged with:
+The command writes one directory per method and the aggregate files
+`summary.csv`, `predictions.csv`, `inner_cv.csv`, `method_metadata.csv` and
+`provenance.json`. Keep participant-level results private.
 
-- `protocol_category = 4`
-- `protocol_name = oracle_target_calibrated_alignment`
-- `uses_target_labels_for_fitting = true`
-- `valid_for_zero_calibration = false`
-- `valid_for_strict_source_only = false`
-- `debug_upper_bound = true`
+Rows carry `protocol=O`, `oracle_mode=alignment_debug` and
+`generalization_estimate=false`. Existing readers can still use
+`protocol_category=4`, `protocol_name=oracle_target_calibrated_alignment`,
+`uses_target_labels_for_fitting=true` and `debug_upper_bound=true`.
+The legacy numeric selector identifies a diagnostic. The paper's P4 uses
+a separate target-only training pool.
 
-The required `--include-oracle` flag is intentional. It prevents accidental
-target-label leakage in normal BUSH-MEG benchmark scripts.
+In the all-protocols runner, use `--protocols O --methods oracle_alignment_debug --include-oracle`
+with the bundled all-protocols configuration for the three registered
+class-mean methods. Older scripts can still use `--protocols 4` and the
+`protocol4_oracle_debug` group. Reports keep the raw diagnostic scores in
+`summary.csv` and exclude them from benchmark rankings and plots.
