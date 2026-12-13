@@ -4,11 +4,29 @@
 
 Probabilistic tracing of neural representations over time.
 
-NeuRepTrace is an early-stage Python toolkit for benchmarking calibrated,
-time-resolved decoders on M/EEG data. The initial goal is to turn classifier
-outputs from non-invasive neural recordings into probability traces that are
-useful for studying representational dynamics, planning, and replay-like
-sequences.
+NeuRepTrace turns held-out M/EEG decoder probabilities into time-resolved
+estimates of what a decoder can predict. Compare neural forecasts against
+task priors, separate coarse categories from finer distinctions and test
+prespecified temporal contrasts with an explicit randomization design.
+
+## From predictions to evidence
+
+Run a [controlled four-class example](examples/representation_evidence.py)
+with the standard installation, or analyze canonical probability exports.
+
+```bash
+python examples/representation_evidence.py --condition-on-hand --permutations 9
+neureptrace evidence --observations results/neural/observations.csv \
+    --plot --output-dir results/evidence
+```
+
+The example preserves the simulated hand signal while shuffling finger
+assignment within each hand and participant. Nine refits check the pipeline
+with a minimum p-value of 0.1. Existing forecasts produce descriptive
+reports by default. The [evidence guide](docs/evidence.md) explains matched
+references, joint tests across models and time, and how to choose between
+[participant inference](docs/evidence-statistics.md) and
+[full permutation refits](docs/evidence-refits.md).
 
 ## Features
 

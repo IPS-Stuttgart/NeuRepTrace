@@ -4,6 +4,7 @@ import pandas as pd
 import pytest
 
 from neureptrace.inference import sign_flip_time_inference, subject_time_effects
+from neureptrace.results import subject_time_metrics
 
 
 def _write_subject_csv(path: Path, subject: str, effects: list[float]) -> None:
@@ -68,6 +69,31 @@ def test_subject_time_effects_rejects_mixed_decoders_without_filter(tmp_path: Pa
     frame.to_csv(csv_path, index=False)
     with pytest.raises(ValueError, match="multiple decoder values"):
         subject_time_effects([csv_path])
+
+
+@pytest.mark.parametrize(
+    ("column", "values"),
+    [("mode", ("linear", "finetune")), ("split_id", ("p1", "p3")), ("seed", (13, 42)), ("label_shuffle_control", (False, True))],
+)
+def test_subject_time_effects_rejects_mixed_runs(tmp_path: Path, column, values):
+    path = tmp_path / "runs.csv"
+    _write_subject_csv(path, "sub-01", [0.0, 0.1, 0.2, 0.3])
+    rows = pd.read_csv(path)
+    rows[column] = rows["fold"].map(dict(enumerate(values)))
+    rows.to_csv(path, index=False)
+    assert subject_time_metrics(rows).groupby(column).size().to_dict() == {value: 4 for value in values}
+    with pytest.raises(ValueError, match=f"multiple {column} values"):
+        subject_time_effects([path])
+
+
+def test_ece_rejects_mixed_observation_runs_missing_from_summary(tmp_path: Path):
+    path = tmp_path / "summary.csv"
+    observations = tmp_path / "observations.csv"
+    _write_subject_csv(path, "sub-01", [0.0, 0.1, 0.2, 0.3])
+    rows = pd.read_csv(path)
+    rows.assign(true_label=0, prob_class_0=0.75, prob_class_1=0.25, seed=rows["fold"]).to_csv(observations, index=False)
+    with pytest.raises(ValueError, match="multiple seed values"):
+        subject_time_effects([path], metric="ece", observation_csv_paths=[observations])
 
 
 def test_subject_time_effects_filters_decoder_and_emission_mode(tmp_path: Path):

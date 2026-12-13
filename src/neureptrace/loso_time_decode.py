@@ -50,6 +50,8 @@ from neureptrace.mne_time_decode import (
 from neureptrace.mne_time_decode_foldlocal import _apply_fold_epoch_normalization, _fit_fold_epoch_normalization
 from neureptrace.observations import ProbabilityObservationTable, stable_hash
 
+_SUBJECT_COLUMNS = ("subject", "participant", "participant_id", "subject_id")
+
 LOSO_METRIC_CHOICES = (
     "accuracy",
     "balanced_accuracy",
@@ -128,7 +130,7 @@ def _infer_group_column(metadata: pd.DataFrame, configured: str | None) -> str:
         if configured not in metadata.columns:
             raise ValueError(f"LOSO group column '{configured}' not found in metadata.")
         return configured
-    for candidate in ("subject", "participant", "participant_id", "subject_id"):
+    for candidate in _SUBJECT_COLUMNS:
         if candidate in metadata.columns:
             return candidate
     raise ValueError("Could not infer LOSO group column. Set loso.group_column, e.g. 'participant' or 'subject'.")
@@ -483,6 +485,8 @@ def _append_observation_rows(
     rows: list[dict[str, Any]],
     *,
     metadata: pd.DataFrame,
+    original_indices: np.ndarray,
+    subject_column: str | None,
     test_indices: np.ndarray,
     probabilities: np.ndarray,
     labels: np.ndarray,
@@ -496,12 +500,14 @@ def _append_observation_rows(
     for local_position, sample_index in enumerate(test_indices):
         true_label = int(labels[sample_index])
         predicted_label = int(predictions[local_position])
+        original_index = int(original_indices[sample_index])
         row = {
             **common,
-            "sample_index": int(sample_index),
-            "sequence_id": int(sample_index),
-            "session": metadata.iloc[sample_index].get("session", metadata.iloc[sample_index].get(group_column, "")),
-            "group": metadata.iloc[sample_index].get(group_column, ""),
+            "sample_index": original_index,
+            "sequence_id": original_index,
+            "subject": metadata[subject_column].iloc[sample_index] if subject_column is not None else "",
+            "session": metadata["session"].iloc[sample_index] if "session" in metadata else "",
+            "group": metadata[group_column].iloc[sample_index],
             "true_label": true_label,
             "true_class": str(class_names[true_label]),
             "predicted_label": predicted_label,
@@ -509,9 +515,6 @@ def _append_observation_rows(
             "probability_true_class": float(probabilities[local_position, true_label]),
             "confidence": float(probabilities[local_position].max()),
             "is_correct": bool(predicted_label == true_label),
-            "backend": "sklearn",
-            "split_id": f"loso:{group_column}",
-            "seed": 13,
             "calibration_fold": "",
             "preprocessing_hash": preprocessing_hash,
             "model_hash": model_hash,
@@ -560,7 +563,19 @@ def run_loso_time_decode(
     if not np.any(trial_mask):
         raise ValueError("LOSO trial filter selected no labeled trials.")
 
+    original_indices = np.flatnonzero(trial_mask)
     metadata = dataset.metadata.loc[trial_mask].reset_index(drop=True)
+    # A held-out group can be a run or a site, not necessarily a participant.
+    subject_column = loso.get("subject_column")
+    if not subject_column:
+        subject_column = group_column if group_column in _SUBJECT_COLUMNS else next((name for name in _SUBJECT_COLUMNS if name in metadata), None)
+    if subject_column is not None and subject_column not in metadata:
+        raise ValueError(f"LOSO subject column '{subject_column}' not found in metadata.")
+    single_subject_groups = (
+        subject_column is not None
+        and metadata[subject_column].notna().all()
+        and metadata.groupby(group_column, dropna=False, observed=True)[subject_column].nunique().eq(1).all()
+    )
     data = np.asarray(dataset.data, dtype=float)[trial_mask]
     raw_labels = raw_labels[trial_mask]
     groups = metadata[group_column].to_numpy()
@@ -773,6 +788,9 @@ def run_loso_time_decode(
                 test_window=test_window,
                 times=np.asarray(dataset.times, dtype=float),
             )
+            common.update(backend="sklearn", split_id=f"loso:{group_column}", seed=13)
+            if single_subject_groups:
+                common["subject"] = metadata[subject_column].iloc[test_indices[0]]
             model_hash = stable_hash(
                 {
                     **common,
@@ -805,6 +823,8 @@ def run_loso_time_decode(
             _append_observation_rows(
                 observation_rows,
                 metadata=metadata,
+                original_indices=original_indices,
+                subject_column=subject_column,
                 test_indices=test_indices,
                 probabilities=probabilities,
                 labels=labels,

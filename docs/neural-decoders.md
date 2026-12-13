@@ -18,6 +18,18 @@ with no augmentation or temperature calibration. These extensions are opt-in.
 - [BrainOmni, MEG-XL, MEG-GPT, CBraMod and EEGPT](brain-backbones.md)
 - [Frozen probes, fine-tuning, random controls and caching](brain-probe.md)
 
+## From forecasts to evidence
+
+Use `--models logistic` for a CPU baseline on the same held-out trials with
+the standard installation. The baseline fits a feature scaler and logistic
+regression inside each fold. It can also run alongside the neural models
+when augmentation is off.
+
+Pass `observations.csv` to [the evidence workflow](evidence.md) for
+participant-level gain over a prior and paired temporal contrasts. Use
+[whole-trial permutation refits](evidence-refits.md) when the design
+justifies shuffling labels inside the specified blocks.
+
 ## Conventional models
 
 | Model name | Braindecode implementation |

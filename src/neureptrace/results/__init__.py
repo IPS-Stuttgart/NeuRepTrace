@@ -33,6 +33,10 @@ METRIC_COLUMNS = ("accuracy", "log_loss", "brier", "ece")
 SUMMARY_GROUP_COLUMNS = (
     "decoder",
     "emission_mode",
+    "mode",
+    "split_id",
+    "seed",
+    "label_shuffle_control",
     "feature_preprocessor",
     "pca_components",
     "tuned_hyperparameters",

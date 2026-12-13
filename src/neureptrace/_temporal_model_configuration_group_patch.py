@@ -9,19 +9,6 @@ from pathlib import Path
 import pandas as pd
 
 _PATCH_MARKER = "_neureptrace_temporal_model_configuration_group_patch_installed"
-_MODEL_CONFIGURATION_COLUMNS = (
-    "decoder",
-    "emission_mode",
-    "feature_preprocessor",
-    "pca_components",
-    "tuned_hyperparameters",
-    "tuning_cv_splits",
-    "tuning_scoring",
-    "tuning_c_grid",
-    "temporal_mode",
-    "temporal_train_window_start",
-    "temporal_train_window_stop",
-)
 
 
 def _iter_groups(frame: pd.DataFrame, columns: list[str]):
@@ -45,7 +32,6 @@ def install() -> None:
     if getattr(temporal_model, _PATCH_MARKER, False):
         return
 
-    temporal_model.MODEL_GROUP_COLUMNS = _MODEL_CONFIGURATION_COLUMNS
     original_build_state_trace = temporal_model.build_state_trace
 
     @wraps(original_build_state_trace)

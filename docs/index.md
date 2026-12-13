@@ -1,8 +1,15 @@
 # NeuRepTrace
 
-NeuRepTrace is a small Python toolkit for calibrated, time-resolved decoding of
-neural representations from M/EEG data.
+NeuRepTrace compares held-out M/EEG decoder probabilities with explicit
+references to study which labels are predictable and how that changes
+over time.
 
-The project starts with public decoding benchmarks such as NOD-MEG/NOD-EEG and
-THINGS-EEG/MEG. The longer-term target is to produce probability traces that
-can support planning and replay analyses in task data.
+- [Decode M/EEG epochs](neural-decoders.md) with logistic regression,
+  Braindecode models or pretrained encoders.
+- [Measure predictive evidence](evidence.md) over a fixed prior or matched
+  forecasts. Compare coarse and fine distinctions across planned windows.
+- [Choose an inference procedure](evidence-statistics.md) and check when
+  [blocked permutations and refitting](evidence-refits.md) are justified.
+
+The project supports public decoding benchmarks such as NOD-MEG/NOD-EEG
+and THINGS-EEG/MEG, as well as exploratory temporal-state and replay analyses.
