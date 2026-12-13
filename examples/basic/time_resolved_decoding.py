@@ -9,12 +9,15 @@ from neureptrace.mne_time_decode import run_time_resolved_decode
 
 def main() -> None:
     rng = np.random.default_rng(13)
-    n_epochs = 40
+    n_runs = 4
+    trials_per_run = 10
+    n_epochs = n_runs * trials_per_run
     n_channels = 4
     n_times = 50
     sfreq = 100.0
 
-    labels = np.array(["object"] * (n_epochs // 2) + ["face"] * (n_epochs // 2))
+    # Keep both classes in every held-out run so run identity cannot predict the label.
+    labels = np.concatenate([rng.permutation(["object", "face"] * (trials_per_run // 2)) for _ in range(n_runs)])
     data = rng.normal(scale=0.2, size=(n_epochs, n_channels, n_times))
     data[labels == "face", 0, 20:30] += 1.0
 
@@ -26,7 +29,7 @@ def main() -> None:
     metadata = pd.DataFrame(
         {
             "condition": labels,
-            "run": np.repeat(np.arange(4), n_epochs // 4),
+            "run": np.repeat(np.arange(n_runs), trials_per_run),
         }
     )
     epochs = mne.EpochsArray(data, info, tmin=-0.1, metadata=metadata, verbose="error")

@@ -47,12 +47,14 @@ nav:
           - Decoding: reference/decoding.md
           - Domain Importance: reference/domain-importance.md
           - Emission Compare: reference/emission-compare.md
+          - Evidence: reference/evidence.md
           - Geodesic Flow: reference/geodesic-flow.md
           - Inference: reference/inference.md
           - Joint Distribution Adaptation: reference/joint-distribution-adaptation.md
           - Kernel Mean Matching: reference/kernel-mean-matching.md
           - Metadata: reference/metadata.md
           - Metrics: reference/metrics.md
+          - Neural Decoders: reference/neural-decode.md
           - Observation Schema: reference/observation-schema.md
           - Onset Detection: reference/onset-detection.md
           - Onset Sensitivity: reference/onset-sensitivity.md

@@ -1,6 +1,7 @@
 """Run with `python examples/representation_evidence.py --permutations 9`.
 
 This simulation encodes the hand from 100 ms and the finger from 200 ms.
+Use --hand-only to remove the finger signal while keeping the same noise.
 The default is a quick pipeline check with a minimum p-value of 0.1.
 Choose a larger permutation budget in advance for finer resolution.
 """
@@ -21,7 +22,7 @@ WINDOWS = [("early", 0.100, 0.200), ("late", 0.200, 0.300)]
 CONTRASTS = [("late", "early")]
 
 
-def simulate(seed):
+def simulate(seed, *, hand_only=False):
     rng = np.random.default_rng(seed)
     # Four participants, each with eight independently generated trials per class.
     labels = np.concatenate([rng.permutation(list(HANDS) * 8) for _ in range(4)])
@@ -30,9 +31,10 @@ def simulate(seed):
     times = np.arange(4, 12) / 40  # 40 Hz, four samples in each 100 ms bin
     data = rng.normal(size=(len(labels), 2, len(times)))
     hand = np.where(metadata.movement.str.startswith("L"), -1, 1)
-    finger = np.where(metadata.movement.str.endswith("index"), -1, 1)
     data[:, 0, :] += hand[:, None]
-    data[:, 1, times >= 0.200] += finger[:, None]
+    if not hand_only:
+        finger = np.where(metadata.movement.str.endswith("index"), -1, 1)
+        data[:, 1, times >= 0.200] += finger[:, None]
     return EpochDataset(data, times, ["sensor1", "sensor2"], metadata, name="synthetic-movements")
 
 
@@ -54,6 +56,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--permutations", type=int, default=9)
     parser.add_argument("--condition-on-hand", action="store_true", help="Preserve hand identity and only randomize finger assignment within hand.")
+    parser.add_argument("--hand-only", action="store_true", help="Simulate the negative control without a finger signal.")
     parser.add_argument("--output-dir", type=Path, default=Path("results/representation_evidence"))
     args = parser.parse_args()
     if args.permutations < 1:
@@ -61,7 +64,7 @@ def main():
 
     # The assignment null determines which part of the task structure stays intact.
     observed, draws, manifest = permutation_refits(
-        simulate(seed=42),
+        simulate(seed=42, hand_only=args.hand_only),
         fit_predict,
         label_column="movement",
         group_column="subject",
@@ -81,10 +84,11 @@ def main():
         windows=WINDOWS,
         contrasts=CONTRASTS,
     )
-    result.manifest.update(refit=manifest, simulation_seed=42)
+    result.manifest.update(refit=manifest, simulation_seed=42, hand_only=args.hand_only)
     result.write(args.output_dir, plot=True)
     observed.to_csv(args.output_dir / "observations.csv")
 
+    print("Simulated hand signal only." if args.hand_only else "Simulated hand signal with late finger information.")
     print("Mean gain over a uniform forecast in bits. Between = hand. Within = finger given hand.")
     print(result.endpoints[["component", "name", "mean_effect", "p_fwer"]].to_string(index=False, float_format="{:.4f}".format))
     stats = result.manifest["inference"]

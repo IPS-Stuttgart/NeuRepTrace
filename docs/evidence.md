@@ -29,11 +29,17 @@ second preserves the hand and randomizes the finger within each hand.
 Only the latter preserves the hand signal in the null. With nine refits,
 the minimum Monte Carlo p-value is 0.1. These runs check the workflow.
 Plan the actual number of refits and hypothesis family ahead of analysis.
+The [hand-only negative control](examples.md#hand-and-finger-information)
+keeps the same four labels while removing the finger signal.
 
 ## Score existing forecasts
 
+Use the first simulation's output for a descriptive comparison of total
+gain. For your own data, substitute the path to a matching
+[`neural-decode` export](getting-started.md#use-your-own-meeg-epochs).
+
 ```bash
-neureptrace evidence --observations results/neural/observations.csv \
+neureptrace evidence --observations results/representation_evidence/observations.csv \
     --window early 0.10 0.20 --window late 0.20 0.30 \
     --contrast late early --plot --output-dir results/evidence
 ```

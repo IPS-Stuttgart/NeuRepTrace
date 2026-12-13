@@ -1,10 +1,54 @@
 # API Overview
 
-NeuRepTrace exposes modules for metadata preparation, manifest validation, MNE time decoding, result aggregation, calibration reporting, plotting, inference, paired decoder statistics,
-probability-trace onset detection, continuous raw-stream stimulus scanning, stream-level stimulus event detection, onset chunk validation, multi-task onset workflows, onset sensitivity
-analysis, sticky temporal modeling, temporal posterior smoothing, emission comparison, semantic-stage analysis, and the calibration-aware temporal-state workflow.
+## From epochs to evidence in Python
 
-Key command-line modules include:
+Run this example from the repository root with the standard installation.
+The simulation adds hand information in both windows and finger information
+only in the later window. Each participant serves as the held-out subject
+once. The logistic baseline runs on the CPU.
+
+```python
+from examples.representation_evidence import CONTRASTS, HANDS, WINDOWS, simulate
+from neureptrace.evidence import analyze_evidence
+from neureptrace.neural_decode import evaluate_neural_decoders
+
+summary, forecasts = evaluate_neural_decoders(
+    simulate(seed=42),
+    label_column="movement",
+    group_column="subject",
+    models=["logistic"],
+    protocol="loso",
+    window_ms=100,
+)
+result = analyze_evidence(
+    forecasts.frame,
+    class_groups=HANDS,
+    windows=WINDOWS,
+    contrasts=CONTRASTS,
+)
+print(result.endpoints[["component", "name", "mean_effect"]])
+```
+
+Use `summary` for fold metrics and `forecasts.frame` for trial-level
+probabilities. In the example the `between` component measures gain for the
+hand and `within` measures gain for the finger given the hand. Repeat with
+`simulate(seed=42, hand_only=True)` to remove the finger signal. These
+estimates are descriptive. For a test that preserves hand identity,
+[refit the models](evidence-refits.md) with the participant as the grouping
+column and `block_columns=["hand"]` when the design permits it.
+
+## Choose an entry point
+
+| Input and goal | Python API | Command or guide |
+| --- | --- | --- |
+| Labeled epochs and held-out predictions | [`evaluate_neural_decoders`](reference/neural-decode.md#epoch-evaluation) | [`neureptrace neural-decode`](neural-decoders.md) |
+| A custom Braindecode training fold | [`BrainDecoder` and `BrainProbe`](reference/neural-decode.md#estimators) | [Models and checkpoints](brain-backbones.md) |
+| Canonical probabilities and a planned comparison | [`analyze_evidence`](reference/evidence.md#analysis-and-reporting) | [`neureptrace evidence --observations`](evidence.md) |
+| Raw trials and a label assignment null | [`neural_refits` or `permutation_refits`](reference/evidence.md#permutation-refits) | [`neureptrace evidence --refit-config`](evidence-refits.md) |
+| Participant effects for a prespecified family | [`infer_evidence`](reference/evidence.md#participant-level-inference) | [Statistical assumptions](evidence-statistics.md) |
+| Existing time-resolved metric summaries | [`neureptrace.inference`](reference/inference.md) | [Benchmarking](benchmarking.md) |
+
+## Other command-line modules
 
 - neureptrace.metadata
 - neureptrace.validate_manifest
@@ -31,13 +75,15 @@ Key command-line modules include:
 - neureptrace.semantic_stages
 - neureptrace.temporal_state_workflow
 
-MNE time decoding is exposed in three command flavors. The installed
-`neureptrace-mne-time-decode` command and grouped `neureptrace mne-time-decode`
-subcommand use `neureptrace.mne_time_decode_foldlocal`, which fits subject-level
-normalization inside each outer cross-validation train fold. The historical base
-implementation remains available as `neureptrace-mne-time-decode-base` and
-`neureptrace mne-time-decode-base`. Calibrated logistic/linear-SVM probability
-ensembling is available as `neureptrace-mne-time-decode-ensemble` and
+## MNE time decoding
+
+For the MNE command-line workflow, use
+`neureptrace mne-time-decode-base --normalization none` or its focused
+equivalent `neureptrace-mne-time-decode-base --normalization none`.
+This skips whole-subject normalization. In Python, the
+`neureptrace.mne_time_decode_foldlocal` module supports fitting normalization
+inside each outer training fold. The calibrated logistic/linear-SVM probability
+ensemble is available as `neureptrace-mne-time-decode-ensemble` and
 `neureptrace mne-time-decode-ensemble`.
 
 For same-time decoding, the base decoder uses `mne.decoding.SlidingEstimator`
@@ -45,9 +91,9 @@ over NeuRepTrace's windowed feature tensors by default. The previous
 hand-written per-window estimator loop remains available as
 `--time-decode-backend sklearn` for historical comparisons and fallback runs.
 
-Reusable table-oriented APIs include:
+## Reusable table APIs
 
-- `neureptrace.metrics` for calibration/probabilistic scoring metrics, pre/post window comparisons, and confusion-table summaries. Probability-matrix helpers include input validation, Brier score, expected calibration error, reliability bins, categorical negative log-likelihood, and top-k accuracy; `neureptrace.metrics.weighted` adds weighted variants for subject-, run-, or class-balanced aggregation.
+- `neureptrace.metrics` for calibration/probabilistic scoring metrics, pre/post window comparisons, and confusion-table summaries. Probability-matrix helpers include input validation, Brier score, expected calibration error, reliability bins, categorical negative log-likelihood, and top-k accuracy. `neureptrace.metrics.weighted` adds weighted variants for subject-, run-, or class-balanced aggregation.
 - `neureptrace.decoding.alignment_window` for applying projections fitted on one M/EEG feature window to matching-channel features from another window.
 - `neureptrace.continuous_stimulus_scan` for training an event-locked decoder on one raw run, scanning a held-out raw run, exporting long-stream class probabilities, and scoring detected events.
 - `neureptrace.stimulus_detection` for detecting zero, one, or many stimulus events in long probability streams and evaluating them against annotation tables.

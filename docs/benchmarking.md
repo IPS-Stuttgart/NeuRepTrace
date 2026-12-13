@@ -1,8 +1,21 @@
 # Benchmarking
 
-The first intended public benchmark is NOD-MEG/NOD-EEG. NeuRepTrace does not
-download large public datasets automatically; stage the relevant subject epochs
-and metadata locally first.
+These examples use NOD-MEG/NOD-EEG. Stage the relevant subject epochs
+and metadata locally first. To try the analysis without recordings, run
+the [controlled hand and finger example](evidence.md#start-with-a-controlled-example).
+
+Choose the evaluation unit and comparison before inspecting the data.
+
+| Question | Analysis | What to report |
+| --- | --- | --- |
+| Which labels are predictable? | Compare held-out probabilities with a fixed prior or a matched task-only predictor. | Mean gain in bits per forecast, its reference and the individual participant gains. |
+| Does predictability change? | Subtract prespecified window gains within each participant. | The paired change, bin support and uncertainty justified by the design. |
+| Does decoding generalize? | Hold out a session or participant under a specified [transfer protocol](neural-decoders.md). | The unit held out and any target signals or labels used for adaptation or calibration. |
+| How much evidence is there? | Choose a [test](evidence-statistics.md) that preserves the experimental dependencies. | The null hypothesis, tested family, adjusted p-values and relevant negative controls. |
+
+Use the [validation checklist](validation-checklist.md) to audit the
+splits and inference plan. Fitted temporal states and peak locations are
+exploratory summaries.
 
 Paper-facing benchmark manifest snapshots are stored in
 `FlorianPfaff/NeuRepTrace-Paper`. The commands below use paths under
@@ -13,11 +26,11 @@ If the paper repository is a sibling of this checkout, adjust the paths to
 ## NOD Animate/Inanimate Pilot
 
 Use the NOD preprocessed epochs file and the matching detailed events CSV. If
-the metadata already contains `stim_is_animate`, pass it directly to
-`neureptrace.mne_time_decode` or derive a named condition column first:
+the metadata already contains `stim_is_animate`, pass it directly as the
+target or derive a named condition column first.
 
 ```bash
-python -m neureptrace.metadata \
+neureptrace metadata \
   --events-csv data/nod/sub-01_events.csv \
   --source-column stim_is_animate \
   --positive-pattern "True" \
@@ -27,14 +40,21 @@ python -m neureptrace.metadata \
   --out data/nod/sub-01_metadata_animate.csv
 ```
 
-Then run the decoder:
+Hold out complete sessions of one participant. This example uses two
+grouped folds and both emission modes of a linear SVM. The base decoder
+uses no subject-wide normalization here. Keep the participant ID in the
+export so that the downstream analysis can distinguish subjects from sessions.
 
 ```bash
-python -m neureptrace.mne_time_decode \
+neureptrace mne-time-decode-base \
   --epochs data/nod/sub-01_epo.fif \
   --metadata-csv data/nod/sub-01_metadata_animate.csv \
   --label-column condition \
   --group-column session \
+  --subject sub-01 \
+  --n-splits 2 \
+  --normalization none \
+  --decoder linear_svm \
   --tmin -0.1 \
   --tmax 0.8 \
   --window-ms 20 \
@@ -47,23 +67,44 @@ python -m neureptrace.mne_time_decode \
 The output CSV contains fold-wise accuracy, log loss, Brier score, and expected
 calibration error for each time window.
 
-For probability-driven model selection, tune inside each outer training fold
-with a proper or calibration-oriented probability objective instead of accuracy:
+For probability-driven model selection, tune inside each outer training
+fold with `--tune-hyperparameters --tuning-scoring neg_log_loss` or
+`--tune-hyperparameters --tuning-scoring neg_brier`. First check that the
+training partition supports the proposed inner splits and calibration.
 
-```bash
-python -m neureptrace.mne_time_decode ... --tune-hyperparameters --tuning-scoring neg_log_loss
-python -m neureptrace.mne_time_decode ... --tune-hyperparameters --tuning-scoring neg_brier
-```
+### Measure held-out predictive gain
 
 The optional observations CSV keeps the held-out decoder probabilities before
 they are reduced to accuracy or calibration summaries. Each row is one
 trial/time-window observation with the fold, time, sample index, true class,
 predicted class, confidence, probability assigned to the true class, and one
-`prob_class_*` column per class. This is the output to use when treating decoder
-traces as probabilistic evidence streams for HMMs or other temporal state
-models.
+`prob_class_*` column per class. Use these observations to compare response
+and baseline windows relative to an equal-probability forecast.
 
-Fit the first conservative temporal model from those observations:
+```bash
+neureptrace evidence \
+  --observations results/nod_sub-01_animate_observations.csv \
+  --window baseline -0.1 0.0 --window response 0.1 0.3 \
+  --contrast response baseline --plot \
+  --output-dir results/nod_sub-01_evidence
+```
+
+Inspect `report.md` and `endpoints.csv` in the output directory. Each
+emission mode contributes two window means and one difference. A positive
+change can occur while both windows score below the reference. Only bins
+fully contained in a window enter its mean. Overlapping bins share samples.
+
+This one-participant comparison is descriptive. A gain over uniform can
+reflect class frequencies or task cues. To measure the contribution of
+neural features above task information, compare a combined task and neural
+model with [matched task-only forecasts](evidence.md#choose-the-comparison-before-inspecting-the-scores).
+For a test of label association, [refit under valid trial permutations](evidence-refits.md).
+The built-in refit command runs the configured `neural-decode` pipeline.
+To test this exact SVM pipeline, rerun it with a custom refit callback.
+
+### Explore temporal state traces
+
+Fit a sticky switching model to the same forecasts.
 
 ```bash
 python -m neureptrace.temporal_model \
@@ -83,8 +124,8 @@ shuffle time order, shuffle probability-label columns, and fit the same model in
 the pre-stimulus baseline window. The optional state trace CSV contains Viterbi
 states and posterior state probabilities for downstream sequence analyses.
 
-When the observations contain both calibrated and uncalibrated emissions, compare
-which emission mode gives cleaner state inference:
+When the observations contain both emission modes, compare how calibration
+changes the fitted persistence.
 
 ```bash
 python -m neureptrace.emission_compare \
@@ -93,13 +134,15 @@ python -m neureptrace.emission_compare \
   --out-report results/nod_sub-01_animate_emission_compare.md
 ```
 
-The comparison uses the temporal model's persistence gain. Its main value is the
-control margin: observed effect-window gain minus the strongest baseline-window,
-shuffled-time, or shuffled-label control gain. A positive calibrated-minus-
-uncalibrated margin is evidence that calibrated probabilities give cleaner
-state inference, not merely nicer reliability plots.
+The control margin subtracts the strongest baseline-window, shuffled-time
+or shuffled-label gain from the observed effect-window gain. A positive
+calibrated-minus-uncalibrated difference means that calibration increased
+this margin. Fitting and scoring persistence on the same traces can favor
+persistence. Time shuffling and independent probability-column shuffles
+disrupt temporal correlations, including those induced by overlapping
+bins. These diagnostics cannot establish improved recovery of neural states.
 
-Ask the first NOD neuroscience question from the state traces:
+Summarize contiguous intervals meeting the selected thresholds.
 
 ```bash
 python -m neureptrace.semantic_stages \
@@ -112,13 +155,13 @@ python -m neureptrace.semantic_stages \
   --min-duration 0.04
 ```
 
-This asks whether the decoded semantic category for each trial becomes a stable
-latent state over contiguous time ranges. For NOD this corresponds to category
-staging, such as animate or inanimate evidence emerging over a post-stimulus
-interval. For navigation or planning data, use the same output shape with
-spatial bins or task states in place of semantic classes; the resulting stable
-stages become candidate trajectory segments that still need the temporal-model
-controls above.
+For NOD these intervals summarize how long decoded categories meet the
+posterior and match criteria. Their boundaries depend on bin width,
+smoothing and thresholds. They cannot date neural onset. For navigation or
+planning, candidate trajectory segments require a separate replay analysis
+with controls for temporal dependence and task structure.
+
+### Plot the decoder metrics
 
 Plot the single-subject result:
 
@@ -174,8 +217,8 @@ expects staged files under `data/nod/`.
 
 ## Five-Subject Pilot
 
-For a paper-ready first pass, use the same animate/inanimate task and run five
-subjects at once from a single manifest:
+For a preliminary check, run the same animate/inanimate task for five
+subjects using a single manifest.
 
 ```bash
 python -m neureptrace.validate_manifest \
@@ -185,7 +228,7 @@ python -m neureptrace.validate_manifest \
 python -m neureptrace.benchmark \
   NeuRepTrace-Paper/benchmarks/nod_animate_first5.csv \
   --out-dir results/nod_animate_first5 \
-  --aggregate-out results/nod_animate_first5_summary.csv \
+  --aggregate-out results/nod_animate_first5/summary.csv \
   --plot-out results/nod_animate_first5_summary.png \
   --chance 0.5
 ```
@@ -242,7 +285,9 @@ The calibration report orders models by effect-window ECE, then Brier score and
 log loss. Accuracy is included as context, but the report is designed to keep
 probability quality visible rather than treating it as a secondary metric.
 
-Run subject-level inference on the resulting subject CSVs:
+For the separate question of accuracy above a fixed reference, run
+subject-level inference on the resulting metric CSVs. Verify that 0.5
+is an appropriate reference for this task and class distribution.
 
 ```bash
 python -m neureptrace.inference \
@@ -257,11 +302,15 @@ python -m neureptrace.inference \
 The inference command first averages folds within each subject, then runs a
 one-sided subject-level sign-flip test against chance at each time point. It
 also reports max-cluster-mass corrected p-values for contiguous above-threshold
-periods.
+periods. A cluster p-value applies to the cluster as a whole. Its first
+bin cannot establish the onset of a representation.
 
-This larger run is the minimum useful scale for subject-level statistical
-testing. The 5-subject pilot is useful for smoke testing and early signal
-checking; reported claims should use the full staged manifest.
+Sign flips require independent participants with jointly sign-symmetric
+effects under the null. This assumption can fail for accuracy relative to
+chance or when training data overlap across participants. A larger sample
+does not fix a mismatched null. For prespecified gains and paired temporal
+changes across models, use the [evidence workflow](evidence.md) with one
+joint family and an inference procedure justified by the design.
 
 ## Second NOD-EEG Task
 
@@ -761,9 +810,9 @@ python scripts/export_paper_results.py \
 
 ## Acceptance Target
 
-The first useful milestone is not just above-chance accuracy. The benchmark
-should produce stable probability traces and calibration metrics that can be
-compared across subjects, sessions, and decoder variants.
+The benchmark should produce held-out probabilities with traceable splits,
+calibration metrics and a prespecified comparison that can be reproduced
+across subjects, sessions and decoder variants.
 
 For interrupted runs, rerun the same command with `--resume`. NeuRepTrace will keep
 complete existing rows, regenerate missing rows, and rebuild the aggregate
@@ -774,8 +823,12 @@ subject observation CSV before skipping a manifest row. This prevents a run from
 appearing complete when metric summaries exist but the probability traces needed
 for downstream state modeling are missing.
 
-After a manifest run with `--observation-dir`, fit the same temporal model across
-all exported subject observations:
+For the following exploratory comparison, run the full animate/inanimate
+manifest with `--observation-dir results/nod_animate_all/observations` and
+`--emission-mode both`. Use a manifest without an overriding emission mode.
+If using the two-mode results for accuracy inference, select one mode
+explicitly with `--emission-mode calibrated` or `--emission-mode uncalibrated`.
+Then fit the temporal model to the exported subject observations.
 
 ```bash
 python -m neureptrace.temporal_model \
@@ -823,8 +876,10 @@ python -m neureptrace.temporal_state_workflow \
 ```
 
 The top-level outputs are `temporal_state_summary.csv`, `temporal_state_reliability.png`,
-`temporal_state_evidence.md`, and `temporal_state_commands.md`. The compact export intentionally
-excludes large probability observation and state-trace CSVs.
+`temporal_state_evidence.md`, and `temporal_state_commands.md`. Treat this
+report as an exploratory comparison of fitted models. Keep the original
+held-out forecasts for predictive scoring because the compact export
+excludes probability observation and state-trace CSVs.
 
 For a smoke test, run one task and one subject with fewer permutations:
 

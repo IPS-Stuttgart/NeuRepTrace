@@ -2,31 +2,51 @@
 
 [![Documentation](https://github.com/IPS-Stuttgart/NeuRepTrace/actions/workflows/pages.yml/badge.svg)](https://ips-stuttgart.github.io/NeuRepTrace/)
 
-Probabilistic tracing of neural representations over time.
+NeuRepTrace measures how well M/EEG signals predict a trial's label, how
+that changes over time and whether it generalizes to new participants.
+It scores held-out probabilities against explicit references, such as
+predictions from task information alone.
 
-NeuRepTrace turns held-out M/EEG decoder probabilities into time-resolved
-estimates of what a decoder can predict. Compare neural forecasts against
-task priors, separate coarse categories from finer distinctions and test
-prespecified temporal contrasts with an explicit randomization design.
+[Braindecode](docs/neural-decoders.md) supplies optional neural networks,
+pretrained encoders and training transforms. NeuRepTrace controls which
+trials the model can access, matches the predictions and tests the planned
+comparisons. The standard installation includes a CPU logistic baseline.
 
-## From predictions to evidence
+## Quickstart
 
-Run a [controlled four-class example](examples/representation_evidence.py)
-with the standard installation, or analyze canonical probability exports.
+Can a decoder distinguish two fingers on the same hand? From a source
+checkout with Python 3.11–3.14, run the [four-class simulation](examples/representation_evidence.py).
+It needs no recordings, model downloads or GPU.
 
 ```bash
+python -m pip install -e .
 python examples/representation_evidence.py --condition-on-hand --permutations 9
-neureptrace evidence --observations results/neural/observations.csv \
-    --plot --output-dir results/evidence
 ```
 
-The example preserves the simulated hand signal while shuffling finger
-assignment within each hand and participant. Nine refits check the pipeline
-with a minimum p-value of 0.1. Existing forecasts produce descriptive
-reports by default. The [evidence guide](docs/evidence.md) explains matched
-references, joint tests across models and time, and how to choose between
-[participant inference](docs/evidence-statistics.md) and
-[full permutation refits](docs/evidence-refits.md).
+Open `results/representation_evidence/report.md`. The decoder trains on
+three participants and predicts the fourth in turn. Look for hand
+information in both windows and finger information in the later one.
+The refits shuffle fingers within each participant and hand. Nine draws
+are a quick check with a minimum attainable p-value of 0.1.
+
+To inspect the total gain at each test time, reuse the saved predictions.
+This second command writes a separate descriptive report.
+
+```bash
+neureptrace evidence \
+    --observations results/representation_evidence/observations.csv \
+    --plot --output-dir results/total-gain
+```
+
+Try the [hand-only negative control](docs/examples.md), then follow
+[Getting Started](docs/getting-started.md) to analyze your own epochs.
+
+| Research question | Where to start |
+| --- | --- |
+| What can the decoder distinguish? | [Compare task priors and separate coarse from fine labels](docs/evidence.md) |
+| When does predictability change? | [Test paired differences between prespecified windows](docs/evidence-statistics.md) |
+| Does it transfer to new participants or runs? | [Choose the held-out split and target data budget](docs/neural-decoders.md) |
+| How strong is the evidence? | [Check the design](docs/validation-checklist.md) and [refit under blocked label permutations](docs/evidence-refits.md) |
 
 ## Features
 
@@ -121,7 +141,8 @@ python -m pip install -e .
 ```
 
 Installed environments expose both a grouped `neureptrace` command and focused
-workflow commands such as `neureptrace-benchmark`, `neureptrace-mne-time-decode`,
+workflow commands such as `neureptrace-benchmark`, `neureptrace-neural-decode`,
+`neureptrace-evidence`,
 `neureptrace-decode-from-config`, `neureptrace-validate-dataset-config`,
 `neureptrace-onset-detect`, `neureptrace-continuous-stimulus-scan`,
 `neureptrace-stimulus-detect`, and
@@ -138,7 +159,7 @@ manuscript oracle O, `alignment_debug` for configurable alignment methods,
 or `matched_overlap` to measure the effect of trial reuse. The paper's
 held-out P4 comparison runs separately in `bushmeg_protocol_controls`.
 
-## Quickstart
+## NOD-EEG benchmark
 
 Paper-facing benchmark manifest snapshots live in
 [`FlorianPfaff/NeuRepTrace-Paper`](https://github.com/FlorianPfaff/NeuRepTrace-Paper).
@@ -177,16 +198,25 @@ neureptrace benchmark \
   --chance 0.5
 ```
 
-Run time-resolved decoding directly on an MNE epochs file with metadata:
+### Decode one participant
+
+This example holds out sessions within one participant. The base command
+uses no subject-wide epoch normalization. Keep the participant identifier
+in the forecast file so sessions cannot be mistaken for people.
 
 ```bash
-neureptrace-mne-time-decode \
+neureptrace mne-time-decode-base \
   --epochs path/to/sub-01_epo.fif \
   --metadata-csv path/to/sub-01_events.csv \
   --label-column stim_is_animate \
   --group-column session \
+  --normalization none --subject sub-01 \
   --out results/nod_sub-01_animate.csv \
   --observations-out results/nod_sub-01_animate_observations.csv
+
+neureptrace evidence \
+  --observations results/nod_sub-01_animate_observations.csv \
+  --plot --output-dir results/nod_sub-01_evidence
 ```
 
 Run the same style of workflow from a dataset config:
@@ -205,8 +235,11 @@ neureptrace-plot-time-decode \
   --out results/nod_sub-01_animate.png
 ```
 
-Detect the first threshold-crossing representation time from probability
-observations:
+### Explore detection timing
+
+Measure when the decoder first crosses a threshold estimated from the
+baseline. This latency depends on window support, filtering and the
+detection rule. It cannot date the onset of a neural representation.
 
 ```bash
 neureptrace-onset-detect \
@@ -342,11 +375,12 @@ periods should come after these public baselines are reproducible.
 
 ## Temporal State Workflow
 
-The calibration-aware temporal-state workflow runs the three staged NOD tasks as
-a reusable downstream-state inference evidence pass. It exports probability observations with matched
-calibrated and uncalibrated emissions, fits conservative sticky switching
-models, compares controls, summarizes semantic stages, and writes compact
-artifacts:
+The temporal-state workflow compares calibrated and uncalibrated
+probabilities on three NOD tasks. It fits sticky switching models and
+summarizes candidate stages. Overlapping windows and fitting persistence
+on the same traces can increase apparent stability. Treat these summaries
+as exploratory diagnostics. Use [planned comparisons](docs/evidence.md)
+to test held-out label predictability.
 
 ```bash
 neureptrace-temporal-state-workflow \
@@ -370,6 +404,8 @@ The `docs/` directory contains the project documentation:
 
 - [Getting started](docs/getting-started.md) covers installation and the first
   decoding run.
+- [Predictive evidence](docs/evidence.md) explains scores and planned contrasts.
+- [Validation checklist](docs/validation-checklist.md) covers splits, null models and reproducibility.
 - [Data staging](docs/data-staging.md) describes the public NOD files to place
   under `data/`.
 - [Benchmarking](docs/benchmarking.md) describes the initial NOD pilot.

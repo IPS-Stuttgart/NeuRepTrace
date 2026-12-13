@@ -1,6 +1,28 @@
 # Examples
 
-Run the synthetic time-resolved decoding example with:
+## Predictive evidence and a negative control
+
+Run [the four-movement example](representation_evidence.py) from the
+repository root with the standard installation.
+
+```bash
+python examples/representation_evidence.py --condition-on-hand \
+    --permutations 9 --output-dir results/hand-and-finger
+python examples/representation_evidence.py --condition-on-hand --hand-only \
+    --permutations 9 --output-dir results/hand-only
+```
+
+Compare the `within` rows in each `report.md`. Only the first simulation
+contains a late finger signal. Both simulations contain a hand signal.
+Both refit tests preserve hand identity when shuffling finger assignments.
+Nine draws check the pipeline with a minimum p-value of 0.1. See the
+[worked comparison](../docs/examples.md#hand-and-finger-information) for
+199-draw results and the [Python API](../docs/api-overview.md) for using
+the forecasts directly.
+
+## Basic time-resolved decoding
+
+Run the synthetic time-resolved decoding example from the repository root.
 
 ```bash
 python examples/basic/time_resolved_decoding.py
