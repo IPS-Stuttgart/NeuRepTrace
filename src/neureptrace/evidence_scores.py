@@ -9,6 +9,8 @@ import numpy as np
 import pandas as pd
 
 from neureptrace.observation_schema import probability_columns, validate_probability_observations
+from neureptrace.observations import stable_hash
+from neureptrace.results import SUMMARY_GROUP_COLUMNS
 
 CONDITION = ["decoder", "backend", "emission_mode", "mode", "split_id", "seed", "label_shuffle_control"]
 TRIAL = ["subject", "session", "sample_index"]
@@ -73,6 +75,11 @@ def _validated(frame):
             raise ValueError("Forecast time falls outside its test window.")
     else:
         frame[SUPPORT] = np.nan
+    # Fold-local hashes can legitimately vary. Explicit analysis settings
+    # such as input features must still describe one pipeline per condition.
+    extra = [c for c in (*SUMMARY_GROUP_COLUMNS, "label_column", "task", "normalization") if c in frame and c not in CONDITION]
+    if extra and (frame.groupby(CONDITION)[extra].nunique(dropna=False) > 1).any().any():
+        raise ValueError("Mixed analysis settings within a decoder condition. Supply one configuration per condition.")
     if frame.duplicated([*CONDITION, *KEY]).any():
         raise ValueError("Duplicate forecasts for a trial and time. Folds and training times cannot be counted as extra trials.")
     if (frame.groupby(TRIAL)[["fold", "true_label"]].nunique() > 1).any().any():
@@ -181,7 +188,7 @@ def score_evidence(
         if len(reference[CONDITION].drop_duplicates()) != 1:
             raise ValueError("Supply a single matched reference condition.")
         reference = reference.sort_values(KEY, ignore_index=True)
-        comparison = dict(kind="matched", condition=reference[CONDITION].iloc[0].to_dict())
+        comparison = dict(kind="matched", condition=reference[CONDITION].iloc[0].to_dict(), train_times=reference.groupby("time").train_time.first().tolist())
         q, clipped = _probabilities(reference[probs].to_numpy(), floor)
     else:
         fixed = np.full(k, 1 / k) if prior is None else np.asarray(prior, dtype=float)
@@ -198,6 +205,7 @@ def score_evidence(
         class_groups=class_groups,
         class_counts=trials.true_label.value_counts().reindex(range(k), fill_value=0).tolist(),
         trials_per_subject=trials.groupby("subject").size().to_dict(),
+        evaluation_hash=stable_hash(trials.sort_values(TRIAL)[[*TRIAL, "fold"]].values.tolist(), length=64),
         floor=floor,
         reference=comparison,
         reference_clipped=clipped,

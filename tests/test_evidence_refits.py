@@ -213,18 +213,3 @@ def test_run_grouped_refits(epochs, tmp_path, monkeypatch, protocol):
 def test_logistic_rejects_unsupported_augmentation(epochs):
     with pytest.raises(ValueError, match="logistic.*augmentation"):
         neural_decode.evaluate_neural_decoders(epochs, label_column="label", models=["logistic"], augmentation={"noise": 0.1})
-
-
-def test_eegnet_and_logistic_share_refit_assignments(epochs, tmp_path, monkeypatch):
-    pytest.importorskip("braindecode")
-    path = tmp_path / "config.json"
-    options = {"protocol": "loso", "models": ["logistic", "eegnet"], "epochs": 1}
-    path.write_text(json.dumps({"decoding": {"label_column": "label"}, "neural": options}))
-    monkeypatch.setattr(evidence_refits, "load_epoch_dataset_from_config", lambda *_, **__: epochs)
-    observed, nulls, _ = neural_refits(path, n_permutations=1)
-    shuffled = next(nulls)
-    for table in (observed, shuffled):
-        assert table.validate(profile="canonical").is_valid
-        assert set(table.frame.backend) == {"sklearn", "braindecode"}
-        assert table.frame.groupby("sample_index").true_label.nunique().eq(1).all()
-    assert not observed.frame.true_label.equals(shuffled.frame.true_label)

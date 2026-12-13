@@ -167,6 +167,11 @@ def test_no_pseudoreplication_or_partial_pairing():
         score_evidence(frame, reference=pd.concat([frame, frame.assign(mode="other")]))
     with pytest.raises(ValueError, match="design"):
         analyze_evidence(frame, method="refit", refits=[frame.assign(decoder="new")], n_permutations=1)
+    for other in (frame.assign(fold=1), frame.assign(sample_index=frame.sample_index + 1)):
+        with pytest.raises(ValueError, match="trial identities"):
+            analyze_evidence(frame, method="refit", refits=[other], n_permutations=1)
+    with pytest.raises(ValueError, match="Mixed analysis settings"):
+        score_evidence(frame.assign(feature_preprocessor=np.where(frame.subject == "001", "pca", "none")))
     with pytest.raises(ValueError, match="comparators"):
         analyze_evidence(frame, reference=frame, method="refit", refits=[frame], n_permutations=1)
 
