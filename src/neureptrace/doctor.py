@@ -39,6 +39,7 @@ OPTIONAL_DEPENDENCIES: tuple[tuple[str, str], ...] = (
     ("xgboost", "xgboost"),
     ("torch", "torch"),
     ("pytorch-lightning", "pytorch_lightning"),
+    ("braindecode", "braindecode"),
 )
 
 MODULE_DISTRIBUTION_ALIASES: dict[str, str] = {
