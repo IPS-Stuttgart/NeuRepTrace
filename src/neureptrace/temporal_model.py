@@ -8,9 +8,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from neureptrace.results import SUMMARY_GROUP_COLUMNS
+
 EPSILON = 1e-12
 PROBABILITY_SUM_TOLERANCE = 1.0e-3
-MODEL_GROUP_COLUMNS = ("decoder", "emission_mode")
+MODEL_GROUP_COLUMNS = SUMMARY_GROUP_COLUMNS
 SEQUENCE_KEY_COLUMN_CANDIDATES = (
     "source_path",
     "source_file",
@@ -499,8 +501,8 @@ def build_state_trace(frame: pd.DataFrame, *, stay_probability: float, class_nam
                 "viterbi_class": class_names[state],
                 "viterbi_posterior": float(posterior[row_index, state]),
             }
-            for optional_column in ("source_path", "source_file", "session", "run", "sample_index", "true_class", "predicted_class"):
-                if optional_column in observation:
+            for optional_column in (*MODEL_GROUP_COLUMNS, "source_path", "source_file", "session", "run", "sample_index", "true_class", "predicted_class"):
+                if optional_column in observation and optional_column not in row:
                     row[optional_column] = observation[optional_column]
             for state_index, class_name in enumerate(class_names):
                 row[f"state_{state_index}"] = class_name
@@ -533,7 +535,7 @@ def fit_temporal_models(
     state_frames = []
 
     group_columns = _model_group_columns(observations)
-    for keys, decoder_frame in observations.groupby(group_columns, sort=True):
+    for keys, decoder_frame in observations.groupby(group_columns, sort=True, dropna=False):
         key_values = keys if isinstance(keys, tuple) else (keys,)
         group_values = dict(zip(group_columns, map(str, key_values), strict=True))
         class_names = _class_names(decoder_frame, prob_columns)

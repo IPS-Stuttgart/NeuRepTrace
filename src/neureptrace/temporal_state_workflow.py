@@ -415,6 +415,10 @@ def build_evidence_report(
         "",
         "## Reading Rule",
         "",
+        "Treat fitted persistence, selected peaks and stages as descriptive diagnostics. Fitting and scoring on the same traces can favor persistence. "
+        "Adjacent windows can share samples, and time shuffling disrupts their autocorrelation. These controls cannot establish replay or onset. "
+        "Use `neureptrace evidence` for prespecified comparisons of held-out label predictability.",
+        "",
         "The primary temporal-state metric is `delta_control_margin`: calibrated observed effect-window persistence gain minus the strongest calibrated control, compared with the same uncalibrated margin. Positive values favor calibrated emissions. Semantic-stage rows are supporting evidence and should be interpreted only together with the shuffled-time, shuffled-label, and baseline-window controls.",
         "",
     ]

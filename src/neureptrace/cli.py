@@ -55,6 +55,7 @@ COMMAND_MODULES = {
     "mne-time-decode": "neureptrace.mne_time_decode_foldlocal_cli",
     "mne-time-decode-base": "neureptrace.mne_time_decode_cli",
     "mne-time-decode-ensemble": "neureptrace.mne_time_decode_ensemble",
+    "evidence": "neureptrace.evidence",
     "neural-decode": "neureptrace.neural_decode",
     "observation-ensemble": "neureptrace.observation_ensemble",
     "observation-schema": "neureptrace.observation_schema",

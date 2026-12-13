@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from neureptrace import neural_decode
+from neureptrace import evidence_refits, neural_decode
 from neureptrace.io.dataset import EpochDataset
 from neureptrace.observation_schema import validate_probability_observations
 
@@ -153,3 +153,18 @@ def test_incompatible_model_fails_before_first_fit(dataset, monkeypatch):
     monkeypatch.setattr(neural_decode.BrainDecoder, "fit", unexpected_fit)
     with pytest.raises(ValueError, match="atcnet.*11"):
         neural_decode.evaluate_neural_decoders(dataset, label_column="label", models=["eegnet", "atcnet"], window_ms=62.5)
+
+
+def test_eegnet_and_logistic_share_refit_assignments(dataset, tmp_path, monkeypatch):
+    pytest.importorskip("braindecode")
+    path = tmp_path / "config.json"
+    options = {"protocol": "loso", "models": ["logistic", "eegnet"], "epochs": 1}
+    path.write_text(json.dumps({"decoding": {"label_column": "label"}, "neural": options}))
+    monkeypatch.setattr(evidence_refits, "load_epoch_dataset_from_config", lambda *_, **__: dataset)
+    observed, nulls, _ = evidence_refits.neural_refits(path, n_permutations=1)
+    shuffled = next(nulls)
+    for table in (observed, shuffled):
+        assert table.validate(profile="canonical").is_valid
+        assert set(table.frame.backend) == {"sklearn", "braindecode"}
+        assert table.frame.groupby("sample_index").true_label.nunique().eq(1).all()
+    assert not observed.frame.true_label.equals(shuffled.frame.true_label)

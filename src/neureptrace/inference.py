@@ -90,17 +90,17 @@ def _filter_available_conditions(frame: pd.DataFrame, filters: dict[str, str]) -
     return filtered
 
 
-def _single_condition_values(results: pd.DataFrame, filters: dict[str, str]) -> dict[str, str]:
+def _single_condition_values(results: pd.DataFrame, filters: dict[str, str], *, source: str = "Result") -> dict[str, str]:
     condition_values: dict[str, str] = {}
     for column in SUMMARY_GROUP_COLUMNS:
         if column not in results.columns:
             continue
         values = _display_values(results[column])
         if len(values) > 1:
-            option_name = column.replace("_", "-")
+            hint = f" with --{column.replace('_', '-')}" if column in {"decoder", "emission_mode"} else " by subsetting the input files"
             raise ValueError(
-                f"Result CSVs contain multiple {column} values ({', '.join(values)}). "
-                f"Run inference for one condition at a time, for example with --{option_name}."
+                f"{source} CSVs contain multiple {column} values ({', '.join(values)}). "
+                f"Run inference for one condition at a time{hint}."
             )
         if values:
             condition_values[column] = filters.get(column, values[0])
@@ -159,6 +159,10 @@ def _subject_time_effects_and_conditions(
             results=all_results,
         )
         observations = _filter_available_conditions(observations, filters)
+        if metric == "ece":
+            # Older metric tables may omit the run identity present in the
+            # observations. Do not pool an unidentifiable mixture for ECE.
+            _single_condition_values(observations, filters, source="Observation")
 
     subject_time = subject_time_metrics(
         results,

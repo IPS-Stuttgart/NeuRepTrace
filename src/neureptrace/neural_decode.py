@@ -1,4 +1,4 @@
-"""Compare optional Braindecode epoch classifiers on identical held-out trials."""
+"""Compare logistic and optional Braindecode classifiers on identical held-out trials."""
 
 from __future__ import annotations
 
@@ -10,11 +10,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from sklearn.metrics import accuracy_score, balanced_accuracy_score
-from sklearn.preprocessing import LabelEncoder
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import FunctionTransformer, LabelEncoder
 
 from neureptrace.dataset_config import apply_overrides, expand_path, load_config, load_epoch_dataset_from_config
 from neureptrace.decode_from_config import _finite_float, _section
-from neureptrace.decoding import BrainDecoder, time_windows
+from neureptrace.decoding import BrainDecoder, make_decoder, time_windows
 from neureptrace.decoding.brain_backbones import BACKBONES, validate_backbone
 from neureptrace.decoding.brain_probe import FROZEN_MODES, PROBE_MODES, BrainProbe
 from neureptrace.decoding.brain_models import BRAIN_MODELS, DEFAULT_BRAIN_MODELS, _model_kwargs
@@ -26,7 +27,11 @@ from neureptrace.neural_protocols import CALIBRATIONS, PROTOCOLS, emissions, neu
 from neureptrace.observations import ProbabilityObservationTable, stable_hash
 from neureptrace.signal_pipeline import preprocess_epochs
 
-MODEL_CHOICES = (*BRAIN_MODELS, "basenet-se")
+MODEL_CHOICES = (*BRAIN_MODELS, "basenet-se", "logistic")
+
+
+def _flatten_epochs(epochs):
+    return epochs.reshape(len(epochs), -1)
 
 
 def _check_modality(dataset, params):
@@ -55,7 +60,12 @@ def _model_options(dataset, models, backbones, sfreq, n_times, mode, cache_dir, 
         raise ValueError("Only frozen probes can use cache_dir.")
     options, overrides = {}, {}
     for name in models:
-        if name in BACKBONES:
+        if name == "logistic":
+            if augmentation:
+                raise ValueError("The logistic baseline does not support neural augmentation.")
+            params = make_decoder(name)[-1].get_params()
+            overrides[name] = {key: params[key] for key in ("class_weight", "C", "solver", "max_iter")}
+        elif name in BACKBONES:
             if mode in FROZEN_MODES and augmentation:
                 raise ValueError("Frozen probes cannot augment training signals. Select finetune or random.")
             if not isinstance(backbones.get(name), Mapping):
@@ -191,8 +201,15 @@ def evaluate_neural_decoders(
             partitions = [indices[rows].tolist() for rows in (train, split.adapt, split.calibrate)]
             for name in models:
                 foundation = name in BACKBONES
-                estimator = BrainProbe if foundation else BrainDecoder
-                model = estimator(**options[name], augmentation=augmentation, **settings)
+                if name == "logistic":
+                    model = make_pipeline(FunctionTransformer(_flatten_epochs), make_decoder(name, random_state=seed))
+                    normalization = "train_feature_zscore"
+                    fit_settings = dict(sfreq=sfreq, seed=seed, device="cpu")
+                else:
+                    estimator = BrainProbe if foundation else BrainDecoder
+                    model = estimator(**options[name], augmentation=augmentation, **settings)
+                    normalization = "backbone" if foundation else "train_channel_zscore"
+                    fit_settings = settings
                 model.fit(train_data, labels[train])
                 details = model.provenance_ if foundation else overrides[name]
                 transform = "target_channel_moments" if len(split.adapt) else "inductive"
@@ -208,10 +225,10 @@ def evaluate_neural_decoders(
                         preprocessing,
                         transform,
                         partitions[1],
-                        "backbone" if foundation else "train_channel_zscore",
+                        normalization,
                     ]
                 )
-                fit_hash = stable_hash([name, settings, details, augmentation, preprocessing_hash, partitions, label_column, labels[train].tolist()])
+                fit_hash = stable_hash([name, fit_settings, details, augmentation, preprocessing_hash, partitions, label_column, labels[train].tolist()])
                 for emission, probabilities, temperature in emissions(model, train_data, data[indices[test]], data, indices, split, labels, calibration):
                     predicted = probabilities.argmax(axis=1)
                     truth = labels[test]
@@ -220,7 +237,7 @@ def evaluate_neural_decoders(
                         subject=str(subject),
                         split_id=split_id,
                         decoder=name,
-                        backend="braindecode",
+                        backend="sklearn" if name == "logistic" else "braindecode",
                         emission_mode=emission,
                         seed=seed,
                         time=center,
@@ -233,7 +250,7 @@ def evaluate_neural_decoders(
                     summary.append(
                         {
                             **common,
-                            **settings,
+                            **fit_settings,
                             **access,
                             "protocol": protocol,
                             "mode": mode if foundation else "supervised",
@@ -317,7 +334,7 @@ def _neural_options(config, args):
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Train Braindecode baselines on M/EEG epochs and export held-out probabilities.")
+    parser = argparse.ArgumentParser(description="Train logistic or Braindecode baselines on M/EEG epochs and export held-out probabilities.")
     parser.add_argument("config", type=Path, help="NeuRepTrace MNE or FieldTrip dataset config.")
     parser.add_argument("--set", dest="overrides", action="append", default=[], help="Override a dotted dataset config key.")
     parser.add_argument("--output-dir", type=Path, required=True)

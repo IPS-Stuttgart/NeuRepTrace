@@ -21,6 +21,9 @@ nav:
     - Transfer from Config: transfer-from-config.md
     - Foundation Model Features: foundation-model-features.md
     - Benchmarking: benchmarking.md
+    - Representation Evidence: evidence.md
+    - Evidence Statistics: evidence-statistics.md
+    - Permutation Refits: evidence-refits.md
     - Neural Epoch Decoders: neural-decoders.md
     - Signal Processing and Augmentation: signal-pipeline.md
     - Pretrained Encoders: brain-backbones.md

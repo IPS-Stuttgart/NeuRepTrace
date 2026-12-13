@@ -76,6 +76,41 @@ def test_loso_time_decode_runs_source_only_subject_folds(tmp_path: Path, monkeyp
     assert results["temporal_mode"].unique().tolist() == ["same_time_loso"]
     assert obs["group"].isin({"s1", "s2", "s3", "s4"}).all()
     assert sorted(obs["outer_group"].unique().tolist()) == ["s1", "s2", "s3", "s4"]
+    assert results["subject"].equals(results["outer_group"])
+    assert obs["subject"].equals(obs["group"])
+    assert obs["session"].isna().all()
+    for column in ("seed", "split_id", "backend"):
+        assert results[column].unique().tolist() == obs[column].unique().tolist()
+
+
+@pytest.mark.parametrize("participant_column", ["participant_id", "volunteer", None])
+def test_loso_keeps_original_trial_ids_and_distinguishes_sites_from_subjects(tmp_path: Path, monkeypatch, participant_column):
+    dataset = _fake_bush_like_dataset()
+    dataset.metadata["site"] = np.repeat(["site-a", "site-b"], 8)
+    dataset.metadata["session"] = "day-1"
+    dataset.metadata.loc[0, "split"] = "excluded"
+    participants = dataset.metadata.pop("subject")
+    if participant_column:
+        dataset.metadata[participant_column] = participants
+    observations = tmp_path / "observations.csv"
+    config = _loso_config(tmp_path, loso={"group_column": "site"})
+    if participant_column == "volunteer":
+        config["loso"]["subject_column"] = participant_column
+    config["outputs"]["observations_csv"] = str(observations)
+    monkeypatch.setattr("neureptrace.loso_time_decode.load_config", lambda _path: config)
+    monkeypatch.setattr("neureptrace.loso_time_decode.load_epoch_dataset_from_config", lambda *_args, **_kwargs: dataset)
+
+    results = run_loso_time_decode(tmp_path / "config.yml")
+    obs = pd.read_csv(observations)
+
+    assert "subject" not in results
+    assert obs["session"].eq("day-1").all()
+    assert set(obs["sample_index"]) == set(range(1, len(participants)))
+    assert obs["sequence_id"].equals(obs["sample_index"])
+    if participant_column:
+        assert obs["subject"].equals(obs["sample_index"].map(participants))
+    else:
+        assert obs["subject"].isna().all()
 
 
 def test_loso_time_decode_selects_source_validated_train_window(tmp_path: Path, monkeypatch):

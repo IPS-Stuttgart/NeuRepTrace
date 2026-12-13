@@ -116,3 +116,12 @@ def test_grouped_neural_decode_help(capsys):
     help_text = capsys.readouterr().out
     for option in ("eegnet", "shallownet", "basenet", "eegnex", "eegtcnet", "ctnet", "atcnet", "fbcnet", "loso", "within"):
         assert option in help_text
+
+
+def test_grouped_evidence_help(capsys):
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["evidence", "--help"])
+    assert exc_info.value.code == 0
+    help_text = capsys.readouterr().out
+    for option in ("--observations", "--refit-config", "--class-groups", "--contrast", "--reference-csv"):
+        assert option in help_text
