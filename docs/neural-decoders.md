@@ -1,7 +1,8 @@
 # Neural epoch decoders
 
-Use `neureptrace neural-decode` to compare three Braindecode models on
-the same held-out trials. The models take arrays shaped
+Use `neureptrace neural-decode` to compare Braindecode models on the same
+held-out trials. The default comparison runs EEGNet, ShallowNet and BaseNet.
+Use `--models` to select any subset of the table. All models take arrays shaped
 `(trials, channels, time samples)`. The optional extra installs the neural
 backend. The standard installation continues to support the classical decoders.
 
@@ -18,7 +19,12 @@ in that environment.
 | `eegnet` | [EEGNet](https://braindecode.org/stable/generated/braindecode.models.EEGNet.html) with a constrained final layer |
 | `shallownet` | [ShallowFBCSPNet](https://braindecode.org/stable/generated/braindecode.models.ShallowFBCSPNet.html) with automatic final convolution length |
 | `basenet` | [AttentionBaseNet](https://braindecode.org/stable/generated/braindecode.models.AttentionBaseNet.html) with channel attention disabled |
-| `basenet-se` | AttentionBaseNet with squeeze-and-excitation, available by explicit request |
+| `basenet-se` | AttentionBaseNet with squeeze-and-excitation |
+| `eegnex` | [EEGNeX](https://braindecode.org/stable/generated/braindecode.models.EEGNeX.html) with dilated temporal convolutions |
+| `eegtcnet` | [EEGTCNet](https://braindecode.org/stable/generated/braindecode.models.EEGTCNet.html) with a temporal convolutional network (TCN) |
+| `ctnet` | [CTNet](https://braindecode.org/stable/generated/braindecode.models.CTNet.html) with a Transformer |
+| `atcnet` | [ATCNet](https://braindecode.org/stable/generated/braindecode.models.ATCNet.html) with attention and five overlapping TCN windows |
+| `fbcnet` | [FBCNet](https://braindecode.org/stable/generated/braindecode.models.FBCNet.html) with nine 4 Hz bands and log variance |
 
 ## Compare across and within subjects
 
@@ -29,11 +35,12 @@ run these commands from the repository root.
 ```bash
 neureptrace neural-decode configs/bush_meg/all_protocols.yml \
     --protocol loso --tmin 0 --tmax 0.35 \
-    --models eegnet shallownet basenet \
+    --models eegnet eegnex eegtcnet ctnet atcnet \
     --output-dir results/neural/loso
 
 neureptrace neural-decode configs/bush_meg/all_protocols.yml \
     --protocol within --folds 5 --tmin 0 --tmax 0.35 \
+    --models eegnet eegnex eegtcnet ctnet atcnet \
     --output-dir results/neural/within
 ```
 
@@ -61,14 +68,42 @@ PCA or model grids from the config.
   includes data up to `window_stop`, so it cannot be treated as a causal
   decision time.
 
+## Choose a window
+
+The factory adjusts temporal kernels and pooling without resampling the
+recordings. EEGNet uses 128 Hz as its reference rate. The other temporal
+models use 250 Hz. Short windows can change the model's effective capacity.
+The sample counts below are implementation limits. For scientific comparisons,
+match the input interval and the evaluation trials across models.
+
+| Model | Minimum samples | How the window affects the model |
+| --- | ---: | --- |
+| EEGNet, ShallowNet, BaseNet and BaseNet-SE | 4 | Filters and pooling shrink to fit the input. |
+| EEGNeX | 4 | Kernel lengths account for dilation and the width after pooling. |
+| EEGTCNet | 8 | Braindecode ties the second pool size to `filter_1`. The factory reduces the filter count on short inputs to retain at least two TCN steps. |
+| CTNet | 4 | The pooling schedule retains at least four attention tokens. |
+| ATCNet | 11 | The pooling schedule preserves five internal windows of at least seven positions each. |
+| FBCNet | 8 | Use at least 84 Hz and preferably two seconds or more per window. |
+
+For example, at 600 Hz a 100 ms input contains 60 samples. CTNet receives
+four tokens and EEGTCNet receives four time steps with two temporal filters.
+ATCNet uses five internal windows, each spanning 16 pooled positions.
+These internal windows are distinct from the input windows selected by
+`--window-ms`.
+
+For a spectral comparison, select `--models shallownet fbcnet` on longer
+epochs. FBCNet uses a fixed 4–40 Hz bank of zero-phase FIR filters and
+four time segments. The 84 Hz minimum leaves a 2 Hz transition margin
+below Nyquist. The lowest-band filter spans about 1.65 seconds with
+Braindecode 2.1. Short epochs can be dominated by edge effects, so the
+decoder warns below two seconds. Reduce `--batch-size` for high-channel-count
+recordings if the filter bank exceeds available memory.
+
 ## Fitting and results
 
 MNE's `Scaler(scalings="mean")` standardizes each channel across training
-trials and time points. The factory adapts input filters and pooling to the
-sampling rate, using 128 Hz for EEGNet and 250 Hz for the other models as
-references. Short windows shrink the kernels and pooling lengths to fit.
-Four samples is the technical minimum. Choose windows long enough for the
-temporal patterns of interest, particularly for spectral power.
+trials and time points. The command checks the input length and sampling
+rate for every requested model before fitting the first fold.
 
 Braindecode's `EEGClassifier` trains with cross-entropy and AdamW for a fixed
 budget. The defaults are `--epochs 30 --batch-size 32 --learning-rate 0.001
@@ -79,7 +114,9 @@ Each output directory contains two files.
 
 - `summary.csv` contains one row per model, subject, fold and window with
   accuracy, balanced accuracy, negative log-likelihood (`log_loss`), multiclass
-  Brier score and expected calibration error.
+  Brier score and expected calibration error. It also records `n_chans`,
+  `n_times`, `sfreq` and the Braindecode constructor overrides as JSON in
+  `model_kwargs`. Unlisted options use the installed library's defaults.
 - `observations.csv` contains one held-out prediction per trial, model and
   window, including original sample indices, class names and probabilities.
   These are uncalibrated softmax outputs. The file can be checked with

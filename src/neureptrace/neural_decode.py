@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from sklearn.preprocessing import LabelEncoder
 from neureptrace.dataset_config import apply_overrides, load_config, load_epoch_dataset_from_config
 from neureptrace.decode_from_config import _finite_float, _section
 from neureptrace.decoding import BrainDecoder, time_windows
-from neureptrace.decoding.brain_models import BRAIN_MODELS
+from neureptrace.decoding.brain_models import BRAIN_MODELS, DEFAULT_BRAIN_MODELS, _model_kwargs
 from neureptrace.io.dataset import EpochDataset
 from neureptrace.loso_time_decode import _filter_mask, _infer_group_column
 from neureptrace.metrics import brier_score_multiclass, expected_calibration_error, negative_log_likelihood
@@ -74,7 +75,7 @@ def evaluate_neural_decoders(
     *,
     label_column: str,
     group_column: str | None = None,
-    models: Sequence[str] = BRAIN_MODELS,
+    models: Sequence[str] = DEFAULT_BRAIN_MODELS,
     protocol: str = "loso",
     folds: int = 5,
     run_column: str | None = None,
@@ -102,6 +103,11 @@ def evaluate_neural_decoders(
     seed = _normalize_integer(seed, name="seed", minimum=0)
     sfreq = dataset.infer_sampling_frequency()
     windows = _windows(dataset.times, tmin, tmax, window_ms, step_ms)
+    # All windows have equal length. Check the full comparison before training
+    # any fold so an unsupported model cannot waste the earlier fits.
+    n_times = int(windows[0][1] - windows[0][0])
+    specs = {name: ("basenet", "se") if name == "basenet-se" else (name, None) for name in models}
+    model_kwargs = {name: _model_kwargs(backbone, n_times=n_times, sfreq=sfreq, attention_mode=attention) for name, (backbone, attention) in specs.items()}
     metadata = dataset.metadata
     group_column = _infer_group_column(metadata, group_column)
     mask = _filter_mask(metadata, trial_filter, name="trial_filter")
@@ -129,8 +135,8 @@ def evaluate_neural_decoders(
         preprocessing_hash = stable_hash([dataset.name, dataset.channel_names, sfreq, start, stop, center, trial_filter, "train_channel_zscore"])
         for fold, (train, test) in enumerate(splits):
             subject = subjects[test[0]]
-            for name in models:
-                model = BrainDecoder("basenet", attention_mode="se", **settings) if name == "basenet-se" else BrainDecoder(name, **settings)
+            for name, (backbone, attention) in specs.items():
+                model = BrainDecoder(backbone, attention_mode=attention, **settings)
                 model.fit(data[indices[train]], labels[train])
                 probabilities = model.predict_proba(data[indices[test]])
                 predicted = probabilities.argmax(axis=1)
@@ -154,6 +160,9 @@ def evaluate_neural_decoders(
                         **common,
                         **settings,
                         "protocol": protocol,
+                        "n_times": n_times,
+                        "n_chans": data.shape[1],
+                        "model_kwargs": json.dumps(model_kwargs[name], sort_keys=True),
                         "n_train": len(train),
                         "n_test": len(test),
                         "n_classes": len(classes),
@@ -185,7 +194,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("config", type=Path, help="NeuRepTrace MNE or FieldTrip dataset config.")
     parser.add_argument("--set", dest="overrides", action="append", default=[], help="Override a dotted dataset config key.")
     parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--models", nargs="+", choices=MODEL_CHOICES, default=BRAIN_MODELS)
+    parser.add_argument("--models", nargs="+", choices=MODEL_CHOICES, default=DEFAULT_BRAIN_MODELS, help="Defaults to eegnet, shallownet and basenet.")
     parser.add_argument("--protocol", choices=("loso", "within"), default="loso")
     parser.add_argument("--label-column", help="Defaults to decoding.label_column.")
     parser.add_argument("--group-column", help="Subject identifier column.")
