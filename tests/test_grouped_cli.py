@@ -107,3 +107,12 @@ def test_bushmeg_oracle_requires_an_unambiguous_mode(args):
     with pytest.raises(SystemExit) as exc_info:
         cli.main(["bushmeg-oracle", *args])
     assert exc_info.value.code == 2
+
+
+def test_grouped_neural_decode_help(capsys):
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["neural-decode", "--help"])
+    assert exc_info.value.code == 0
+    help_text = capsys.readouterr().out
+    for option in ("eegnet", "shallownet", "basenet", "loso", "within"):
+        assert option in help_text

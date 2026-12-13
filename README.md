@@ -35,6 +35,8 @@ NeuRepTrace currently provides tools for:
 - calibrated classification metrics, including Brier score and expected
   calibration error;
 - calibration-aware reports and reliability-bin diagnostics;
+- optional [EEGNet, ShallowNet and BaseNet decoders](docs/neural-decoders.md)
+  for source-only and within-subject evaluation on M/EEG epochs;
 - standard decoder baselines, including logistic regression, LDA, and
   calibrated linear SVM;
 - grouped cross-validation for session- or run-aware benchmarks; and

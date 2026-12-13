@@ -20,6 +20,8 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import LinearSVC
 
+from neureptrace.decoding.brain_decoder import BrainDecoder as BrainDecoder
+from neureptrace.decoding.brain_models import build_brain_model as build_brain_model
 from neureptrace.decoding.classifiers import (
     CLASSIFIER_REGISTRY,
     get_default_classifier_param,

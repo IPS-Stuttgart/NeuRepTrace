@@ -21,6 +21,7 @@ nav:
     - Transfer from Config: transfer-from-config.md
     - Foundation Model Features: foundation-model-features.md
     - Benchmarking: benchmarking.md
+    - Neural Epoch Decoders: neural-decoders.md
     - BUSH-MEG Oracle Diagnostics: bushmeg-paired-oracle-diagnostics.md
     - BUSH-MEG Alignment Diagnostics: protocol4-bushmeg-oracle.md
     - BUSH-MEG Source Pseudotrials: bush_meg_source_pseudotrials.md
