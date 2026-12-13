@@ -1,0 +1,122 @@
+name: BUSH-MEG 23-participant neural comparison
+
+on:
+    push:
+        branches: [experiment/bushmeg-neural-23]
+        paths:
+            - .github/workflows/bushmeg-neural-23.yml
+            - experiments/bushmeg_neural_23.py
+            - experiments/bushmeg_neural_report.py
+
+permissions:
+    contents: read
+
+concurrency:
+    group: bushmeg-neural-23
+    cancel-in-progress: false
+
+jobs:
+    compare:
+        runs-on: [self-hosted, Linux, X64, nvidia-smi, data-katja-button-press-v1]
+        timeout-minutes: 1800
+        env:
+            OMP_NUM_THREADS: "3"
+            MKL_NUM_THREADS: "3"
+            OPENBLAS_NUM_THREADS: "3"
+            PYTHONUNBUFFERED: "1"
+            PIP_DISABLE_PIP_VERSION_CHECK: "1"
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-python@v7
+              with:
+                  python-version: "3.12"
+            - name: Set up private temporary storage and CUDA environment
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  umask 077
+                  tmp=$(mktemp -d "$RUNNER_TEMP/bush-23.XXXXXXXX")
+                  echo "PILOT_TMP=$tmp" >> "$GITHUB_ENV"
+                  python -m venv "$tmp/env"
+                  echo "$tmp/env/bin" >> "$GITHUB_PATH"
+                  "$tmp/env/bin/python" -m pip install -q --upgrade pip
+                  "$tmp/env/bin/python" -m pip install -q torch==2.8.0 torchaudio==2.8.0 braindecode==2.1.0 numpy==2.5.5 scikit-learn==1.10.0 pytest .
+                  "$tmp/env/bin/python" -m pip check
+                  nvidia-smi --query-gpu=name,driver_version,memory.free --format=csv
+                  "$tmp/env/bin/python" -c 'import torch, braindecode; assert torch.cuda.is_available()'
+            - name: Check splitting, training equivalence, resume and aggregate reporting
+              run: python -m pytest -q experiments/test_bushmeg_neural_23.py experiments/test_bushmeg_neural_report.py
+            - name: Check 23 grouped splits and train both DCT baselines
+              run: python experiments/bushmeg_neural_23.py prepare
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg23-prepare-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: P4 · ATCNet and CTNet · all seeds
+              run: python experiments/bushmeg_neural_23.py within-attention
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg23-within-attention-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: P4 · EEGNeX · all seeds
+              run: python experiments/bushmeg_neural_23.py within-eegnex
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg23-within-eegnex-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: P1 · ATCNet · seed 13
+              run: python experiments/bushmeg_neural_23.py transfer-atcnet-13
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg23-transfer-atcnet-13-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: P1 · ATCNet · seeds 29 and 47
+              run: python experiments/bushmeg_neural_23.py transfer-atcnet-29-47
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg23-transfer-atcnet-29-47-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: P1 · CTNet · all seeds
+              run: python experiments/bushmeg_neural_23.py transfer-ctnet
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg23-transfer-ctnet-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: P1 · EEGNeX · seed 13
+              run: python experiments/bushmeg_neural_23.py transfer-eegnex-13
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg23-transfer-eegnex-13-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: P1 · EEGNeX · seed 29
+              run: python experiments/bushmeg_neural_23.py transfer-eegnex-29
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg23-transfer-eegnex-29-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: P1 · EEGNeX · seed 47
+              run: python experiments/bushmeg_neural_23.py transfer-eegnex-47
+            - name: Verify all 460 scores and report paired comparisons
+              run: python experiments/bushmeg_neural_23.py finish
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg23-final-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: Remove local trial data and the isolated environment
+              if: always()
+              shell: bash
+              run: |
+                  if [[ "${PILOT_TMP:-}" == "$RUNNER_TEMP"/bush-23.???????? ]]; then
+                      rm -rf -- "$PILOT_TMP"
+                  fi
