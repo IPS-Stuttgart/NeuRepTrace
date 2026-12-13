@@ -85,13 +85,18 @@ class EpochDataset:
         indices = [index_by_name[channel_name] for channel_name in channel_names]
         provenance = dict(self.provenance)
         provenance["selected_channels"] = list(channel_names)
+        geometry = self.sensor_geometry
+        if isinstance(geometry, (list, tuple)) and len(geometry) == len(self.channel_names):
+            geometry = [geometry[i] for i in indices]
+        if "channel_types" in provenance:
+            provenance["channel_types"] = [provenance["channel_types"][i] for i in indices]
         return type(self)(
             data=self.data[:, indices, :],
             times=self.times.copy(),
             channel_names=list(channel_names),
             metadata=self.metadata.copy(),
             name=self.name,
-            sensor_geometry=self.sensor_geometry,
+            sensor_geometry=geometry,
             provenance=provenance,
         )
 
@@ -140,7 +145,7 @@ class EpochDataset:
 
         aligned, channel_names, dropped_channels = cls._aligned_datasets(datasets, channel_policy)
         provenance = {
-            "sources": [dataset.provenance for dataset in datasets],
+            "sources": [dataset.provenance for dataset in aligned],
             "dataset_names": [dataset.name for dataset in datasets],
             "channel_policy": channel_policy,
             "dropped_channels": dropped_channels,
@@ -151,7 +156,7 @@ class EpochDataset:
             channel_names=channel_names,
             metadata=pd.concat([dataset.metadata for dataset in aligned], ignore_index=True),
             name=name,
-            sensor_geometry=reference.sensor_geometry,
+            sensor_geometry=_shared_layout(aligned),
             provenance=provenance,
         )
 
@@ -196,7 +201,29 @@ class EpochDataset:
         )
 
 
+def _shared_layout(datasets):
+    """Keep a single layout only when every aligned recording agrees."""
+    reference = datasets[0].sensor_geometry
+    for dataset in datasets[1:]:
+        other = dataset.sensor_geometry
+        if other is reference:
+            continue
+        if not isinstance(reference, (list, tuple)) or not isinstance(other, (list, tuple)) or len(reference) != len(other):
+            return None
+        for first, second in zip(reference, other):
+            if not isinstance(first, dict) or not isinstance(second, dict) or "loc" not in first or "loc" not in second:
+                return None
+            if any(first.get(key) != second.get(key) for key in ("ch_name", "ch_type", "kind", "coord_frame", "coil_type")):
+                return None
+            if np.shape(first["loc"]) != np.shape(second["loc"]) or not np.allclose(first["loc"], second["loc"], atol=1e-7, rtol=0, equal_nan=True):
+                return None
+    return reference
+
+
 def _contains_boolean_values(values: object) -> bool:
+    # Avoid boxing a full recording when the array dtype already excludes this type.
+    if isinstance(values, np.ndarray) and values.dtype.kind in "iuf":
+        return False
     if isinstance(values, (bool, np.bool_)):
         return True
     try:
@@ -209,6 +236,9 @@ def _contains_boolean_values(values: object) -> bool:
 
 
 def _contains_complex_values(values: object) -> bool:
+    # Avoid boxing a full recording when the array dtype already excludes this type.
+    if isinstance(values, np.ndarray) and values.dtype.kind in "iuf":
+        return False
     if isinstance(values, (complex, np.complexfloating)):
         return True
     try:

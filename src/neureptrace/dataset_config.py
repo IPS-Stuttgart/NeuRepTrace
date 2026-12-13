@@ -412,7 +412,8 @@ def _load_single_mne_epochs_dataset(epochs_path: Path, metadata_csv: Path | None
         channel_names=list(epochs.ch_names),
         metadata=metadata.reset_index(drop=True),
         name=name,
-        provenance={"path": str(epochs_path), "loader": "mne_epochs"},
+        sensor_geometry=[dict(ch, ch_type=kind) for ch, kind in zip(epochs.info["chs"], epochs.get_channel_types())],
+        provenance={"path": str(epochs_path), "loader": "mne_epochs", "channel_types": epochs.get_channel_types()},
     )
 
 

@@ -2,7 +2,7 @@
 
 Use `neureptrace neural-decode` to compare Braindecode models on the same
 held-out trials. The default comparison runs EEGNet, ShallowNet and BaseNet.
-Use `--models` to select any subset of the table. All models take arrays shaped
+Use `--models` to select conventional networks or foundation encoders. All models take arrays shaped
 `(trials, channels, time samples)`. The optional extra installs the neural
 backend. The standard installation continues to support the classical decoders.
 
@@ -10,9 +10,15 @@ backend. The standard installation continues to support the classical decoders.
 python -m pip install -e '.[braindecode]'
 ```
 
-With Poetry, use `poetry install --with dev -E braindecode`. To run the
-neural tests, use `python -m pytest tests/test_brain_models.py tests/test_neural_decode.py`
-in that environment.
+With Poetry, use `poetry install --with dev -E braindecode`.
+The defaults remain a source-only leave-one-subject-out (LOSO) comparison
+with no augmentation or temperature calibration. These extensions are opt-in.
+
+- [Epoch preprocessing and training augmentation](signal-pipeline.md)
+- [BrainOmni, MEG-XL, MEG-GPT, CBraMod and EEGPT](brain-backbones.md)
+- [Frozen probes, fine-tuning, random controls and caching](brain-probe.md)
+
+## Conventional models
 
 | Model name | Braindecode implementation |
 | --- | --- |
@@ -44,14 +50,17 @@ neureptrace neural-decode configs/bush_meg/all_protocols.yml \
     --output-dir results/neural/within
 ```
 
-These are standalone comparisons. The command reads the dataset and metadata
+The command reads the dataset and metadata
 definitions, `decoding.label_column`, `decoding.group_column` and optional
 `decoding.trial_filter`. Set `--label-column` and `--group-column` to override
 the class and subject columns. For mixed trial types, explicitly select the
 intended rows, for example `--set 'decoding.trial_filter={"role":"main"}'`
-when there is a `role` column. The command uses its own training and window
-settings. It does not apply the classical preprocessing, subject whitening,
-PCA or model grids from the config.
+when there is a `role` column. Use a separate `neural` section for all
+neural settings. The command ignores classical preprocessing, subject
+whitening, PCA and model grids. CLI arguments take precedence over
+`neural` options. Use underscores in YAML, as in `window_ms`, `batch_size`
+and `trial_id_column`. YAML cache directories, geometry files and local
+checkpoint paths beginning with `./` are relative to the config file.
 
 - `loso` holds out one subject at a time. Only the remaining subjects
   contribute to fitting the scaler and network.
@@ -67,6 +76,68 @@ PCA or model grids from the config.
   using the same trial split. The output time is the window center. It
   includes data up to `window_stop`, so it cannot be treated as a causal
   decision time.
+
+## Compare target data budgets
+
+For matched comparisons, use the paired protocols below. All arms reuse
+the project's `build_protocol_splits` function. It reserves a stratified
+third of each subject's trials or one complete run with `--run-column`.
+Each subject must have every class on both sides. Specify a stable
+`--trial-id-column` within each subject to reproduce splits after row
+reordering. Otherwise the original row index identifies each trial.
+Choose runs that keep overlapping epochs in the same partition.
+
+| Protocol | Labeled fit data | Additional access to the held-out subject |
+| --- | --- | --- |
+| `p1` | All source subjects | None |
+| `p2` | All source subjects | A label-blind draw of K × class count non-test epochs |
+| `p2-full` | All source subjects | All unlabeled non-test epochs |
+| `p3` | Sources plus K target trials per class | None beyond the labeled budget |
+| `p3-target` | K target trials per class | None beyond the labeled budget |
+| `p4` | All labeled target non-test trials | None beyond the fit set |
+
+Use `--shots K` with `p2`, `p3` and `p3-target`. It controls a nested draw
+at fixed seed. All paired protocols leave the same evaluation rows untouched
+by model fitting, scaling, and calibration. The split planner uses labels
+for stratification and checks class coverage. For each P2 arm the runner
+maps test channels to the source mean and standard deviation using target
+moments estimated on the unlabeled draw. P3 pools labeled epochs with equal
+per-trial weight. These are neural baselines. They do not replicate the
+BUSH-MEG paper's whitening or subspace estimators. P4 is a held-out
+within-person reference. There is no full-access oracle in this runner.
+
+For a matched comparison with a dataset that has `run` and `trial` columns,
+run the following commands.
+
+```bash
+for arm in p1 p2-full p4
+do
+    neureptrace neural-decode eeg.yml --models eegnet --protocol "$arm" \
+        --trial-id-column trial --run-column run --output-dir "results/$arm"
+done
+for arm in p2 p3 p3-target
+do
+    neureptrace neural-decode eeg.yml --models eegnet --protocol "$arm" --shots 4 \
+        --trial-id-column trial --run-column run --output-dir "results/$arm"
+done
+```
+
+## Probability calibration
+
+`--calibration temperature` reserves a complete source subject before fitting.
+This requires at least two source subjects. For target-only fits the runner
+reserves a complete training run if provided, or a stratified training fold
+otherwise. The reserved rows cannot contribute to network training or
+fitted scalers. Insufficient groups or classes cause an error.
+
+For P3 only, `--calibration target-temperature` instead fits the classifier
+on source subjects and spends the K labeled target trials per class solely
+on temperature selection. Both options minimize log loss over NeuRepTrace's
+temperature grid using the reserved labels. Each emits matched raw and
+calibrated predictions from the same model on the same evaluation rows.
+Use `emission_mode` to separate them before fitting a temporal model.
+Calibration can worsen held-out predictions. Compare log loss, Brier score
+and reliability alongside accuracy.
 
 ## Choose a window
 
@@ -101,8 +172,8 @@ recordings if the filter bank exceeds available memory.
 
 ## Fitting and results
 
-MNE's `Scaler(scalings="mean")` standardizes each channel across training
-trials and time points. The command checks the input length and sampling
+For conventional models, MNE's `Scaler(scalings="mean")` standardizes
+each channel across training trials and time points. The command checks the input length and sampling
 rate for every requested model before fitting the first fold.
 
 Braindecode's `EEGClassifier` trains with cross-entropy and AdamW for a fixed
@@ -112,14 +183,18 @@ installation. Select settings independently of test outcomes.
 
 Each output directory contains two files.
 
-- `summary.csv` contains one row per model, subject, fold and window with
+- `summary.csv` contains one row per model, subject, fold, window and emission mode with
   accuracy, balanced accuracy, negative log-likelihood (`log_loss`), multiclass
   Brier score and expected calibration error. It also records `n_chans`,
   `n_times`, `sfreq` and the Braindecode constructor overrides as JSON in
-  `model_kwargs`. Unlisted options use the installed library's defaults.
+  `model_kwargs`. For foundation encoders this field records checkpoint
+  provenance. Inspect `n_source_labeled`, `n_target_labeled`, `n_target_unlabeled`
+  and `n_calibration` to check data access. Labeled counts include reserved
+  calibration rows. `n_train` excludes them. Use `evaluation_hash` to check
+  for paired trials. Fit and adaptation index hashes refer to original rows.
 - `observations.csv` contains one held-out prediction per trial, model and
-  window, including original sample indices, class names and probabilities.
-  These are uncalibrated softmax outputs. The file can be checked with
+  window and emission mode, including original sample indices, class names,
+  temperature and probabilities. The file can be checked with
   `neureptrace validate-observations results/neural/loso/observations.csv --profile canonical`.
 
 ## Use frozen features

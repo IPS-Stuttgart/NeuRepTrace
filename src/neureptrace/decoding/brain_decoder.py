@@ -24,6 +24,50 @@ def _epochs(X) -> np.ndarray:
     return data
 
 
+def _validate_training(estimator, X, y):
+    """Check the common training contract before loading optional libraries."""
+    data = _epochs(X)
+    labels = np.asarray(y, dtype=object)
+    if labels.shape != (len(data),) or pd.isna(labels).any():
+        raise ValueError("Supply one non-missing label per training trial.")
+    encoder = LabelEncoder()
+    targets = encoder.fit_transform(y).astype(np.int64)
+    if len(encoder.classes_) < 2:
+        raise ValueError("Training requires at least two classes.")
+    for key, value, minimum in (("epochs", estimator.epochs, 1), ("batch_size", estimator.batch_size, 2), ("seed", estimator.seed, 0)):
+        if isinstance(value, bool) or not isinstance(value, Integral) or value < minimum:
+            raise ValueError(f"{key} must be an integer >= {minimum}.")
+    if isinstance(estimator.learning_rate, bool) or not isinstance(estimator.learning_rate, Real) or not np.isfinite(estimator.learning_rate) or estimator.learning_rate <= 0:
+        raise ValueError("learning_rate must be positive and finite.")
+    return data, targets, encoder.classes_
+
+
+def _fit_classifier(estimator, model, train, targets):
+    """Train with a fixed budget and a clean evaluation iterator."""
+    from neureptrace.signal_pipeline import augmentation_kwargs
+
+    try:
+        import torch
+        from braindecode import EEGClassifier
+    except ImportError as exc:
+        raise ImportError("Install neureptrace[braindecode] to use the neural epoch decoders.") from exc
+    classifier = EEGClassifier(
+        model,
+        optimizer=torch.optim.AdamW,
+        optimizer__weight_decay=1e-4,
+        lr=estimator.learning_rate,
+        max_epochs=estimator.epochs,
+        batch_size=estimator.batch_size,
+        iterator_train__drop_last=False,
+        train_split=None,
+        device=estimator.device,
+        verbose=0,
+        **augmentation_kwargs(estimator.augmentation, sfreq=estimator.sfreq, n_times=train.shape[-1], seed=estimator.seed),
+    )
+    classifier.fit(train, targets)
+    return classifier
+
+
 class BrainDecoder(ClassifierMixin, BaseEstimator):
     """Fit a Braindecode EEGClassifier to one training fold of 3-D epochs.
 
@@ -43,6 +87,7 @@ class BrainDecoder(ClassifierMixin, BaseEstimator):
         seed: int = 13,
         device: str = "cpu",
         attention_mode: str | None = None,
+        augmentation: dict | None = None,
     ):
         self.name = name
         self.sfreq = sfreq
@@ -52,26 +97,13 @@ class BrainDecoder(ClassifierMixin, BaseEstimator):
         self.seed = seed
         self.device = device
         self.attention_mode = attention_mode
+        self.augmentation = augmentation
 
     def fit(self, X, y):
         """Train a fresh network. Labels can be strings or non-contiguous integers."""
-        data = _epochs(X)
-        labels = np.asarray(y, dtype=object)
-        if labels.shape != (len(data),) or pd.isna(labels).any():
-            raise ValueError("Supply one non-missing label per training trial.")
-        encoder = LabelEncoder()
-        targets = encoder.fit_transform(y).astype(np.int64)
-        if len(encoder.classes_) < 2:
-            raise ValueError("Training requires at least two classes.")
-        for key, value, minimum in (("epochs", self.epochs, 1), ("batch_size", self.batch_size, 2), ("seed", self.seed, 0)):
-            if isinstance(value, bool) or not isinstance(value, Integral) or value < minimum:
-                raise ValueError(f"{key} must be an integer >= {minimum}.")
-        if isinstance(self.learning_rate, bool) or not isinstance(self.learning_rate, Real) or not np.isfinite(self.learning_rate) or self.learning_rate <= 0:
-            raise ValueError("learning_rate must be positive and finite.")
-
+        data, targets, classes = _validate_training(self, X, y)
         try:
             import torch
-            from braindecode import EEGClassifier
         except ImportError as exc:
             raise ImportError("Install neureptrace[braindecode] to use the neural epoch decoders.") from exc
         from mne.decoding import Scaler
@@ -90,25 +122,13 @@ class BrainDecoder(ClassifierMixin, BaseEstimator):
                 self.name,
                 n_chans=data.shape[1],
                 n_times=data.shape[2],
-                n_classes=len(encoder.classes_),
+                n_classes=len(classes),
                 sfreq=self.sfreq,
                 attention_mode=self.attention_mode,
             )
-            classifier = EEGClassifier(
-                model,
-                optimizer=torch.optim.AdamW,
-                optimizer__weight_decay=1e-4,
-                lr=self.learning_rate,
-                max_epochs=self.epochs,
-                batch_size=self.batch_size,
-                iterator_train__drop_last=False,
-                train_split=None,
-                device=self.device,
-                verbose=0,
-            )
-            classifier.fit(train, targets)
+            classifier = _fit_classifier(self, model, train, targets)
         self.classifier_ = classifier
-        self.classes_ = encoder.classes_
+        self.classes_ = classes
         self.scaler_ = scaler
         self.epoch_shape_ = data.shape[1:]
         return self
