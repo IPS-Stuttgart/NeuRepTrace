@@ -114,7 +114,8 @@ def test_neural_decode_cli_mne(dataset, tmp_path):
     pytest.importorskip("braindecode")
     import mne
 
-    epochs = mne.EpochsArray(dataset.data * 1e-13, mne.create_info(dataset.channel_names, 128, "mag"), metadata=dataset.metadata, verbose=False)
+    # Two seconds gives the extended comparison enough support for FBCNet.
+    epochs = mne.EpochsArray(np.tile(dataset.data, (1, 1, 8)) * 1e-13, mne.create_info(dataset.channel_names, 128, "mag"), metadata=dataset.metadata, verbose=False)
     epochs.save(tmp_path / "test-epo.fif", verbose=False)
     config = tmp_path / "data.json"
     config.write_text(
@@ -131,7 +132,24 @@ def test_neural_decode_cli_mne(dataset, tmp_path):
     observations = pd.read_csv(out / "observations.csv")
     assert set(summary.decoder) == set(neural_decode.MODEL_CHOICES)
     assert (summary.n_train == 8).all() and (summary.n_test == 4).all()
-    assert len(summary) == 12 and len(observations) == 48
+    assert len(summary) == 3 * len(neural_decode.MODEL_CHOICES)
+    assert len(observations) == 12 * len(neural_decode.MODEL_CHOICES)
+    assert summary.n_times.eq(256).all() and summary.n_chans.eq(3).all()
+    overrides = {row.decoder: json.loads(row.model_kwargs) for row in summary.itertuples()}
+    assert overrides["basenet-se"]["attention_mode"] == "se"
+    assert overrides["basenet"]["attention_mode"] is None
+    assert overrides["atcnet"]["n_windows"] == 5
+    assert overrides["fbcnet"]["n_bands"] == [[lo, lo + 4] for lo in range(4, 40, 4)]
+    assert observations.groupby("decoder").sample_index.apply(tuple).nunique() == 1
     assert np.isfinite(summary[["log_loss", "brier", "ece", "balanced_accuracy"]]).all().all()
     assert set(observations.emission_mode) == {"uncalibrated"}
     assert validate_probability_observations(observations, profile="canonical").is_valid
+
+
+def test_incompatible_model_fails_before_first_fit(dataset, monkeypatch):
+    def unexpected_fit(*args, **kwargs):
+        pytest.fail("An earlier model was trained before validating all requested windows.")
+
+    monkeypatch.setattr(neural_decode.BrainDecoder, "fit", unexpected_fit)
+    with pytest.raises(ValueError, match="atcnet.*11"):
+        neural_decode.evaluate_neural_decoders(dataset, label_column="label", models=["eegnet", "atcnet"], window_ms=62.5)

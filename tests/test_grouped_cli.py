@@ -114,5 +114,5 @@ def test_grouped_neural_decode_help(capsys):
         cli.main(["neural-decode", "--help"])
     assert exc_info.value.code == 0
     help_text = capsys.readouterr().out
-    for option in ("eegnet", "shallownet", "basenet", "loso", "within"):
+    for option in ("eegnet", "shallownet", "basenet", "eegnex", "eegtcnet", "ctnet", "atcnet", "fbcnet", "loso", "within"):
         assert option in help_text
