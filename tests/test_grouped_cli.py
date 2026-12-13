@@ -85,3 +85,34 @@ def test_grouped_bushmeg_data_help(capsys, monkeypatch) -> None:
     assert exc_info.value.code == 0
     assert sys.argv == ["neureptrace"]
     assert "prepare-smoke" in capsys.readouterr().out
+
+
+def test_grouped_bushmeg_oracle_modes_and_legacy_alias(capsys):
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["bushmeg-oracle", "--help"])
+    assert exc_info.value.code == 0
+    help_text = capsys.readouterr().out
+    for mode in ("full_access", "alignment_debug", "matched_overlap"):
+        assert mode in help_text
+
+    for command in (["bushmeg-oracle", "alignment_debug"], ["bushmeg-protocol4-oracle"]):
+        with pytest.raises(SystemExit) as exc_info:
+            cli.main([*command, "config.yml"])
+        assert exc_info.value.code == 2
+        assert "--include-oracle" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("args", [[], ["P4"], ["matched_overlap", "--stage", "shuffle", "--cache-dir", ".", "--output-dir", "."]])
+def test_bushmeg_oracle_requires_an_unambiguous_mode(args):
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["bushmeg-oracle", *args])
+    assert exc_info.value.code == 2
+
+
+def test_grouped_neural_decode_help(capsys):
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["neural-decode", "--help"])
+    assert exc_info.value.code == 0
+    help_text = capsys.readouterr().out
+    for option in ("eegnet", "shallownet", "basenet", "eegnex", "eegtcnet", "ctnet", "atcnet", "fbcnet", "loso", "within"):
+        assert option in help_text

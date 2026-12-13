@@ -450,7 +450,7 @@ def _normalize_summary(
         protocol_category = int(spec.protocol_category)
         n_calibration_trials = (
             n_target_trials
-            if protocol_category == 4 and pd.notna(n_target_trials)
+            if protocol_category == all_protocols.ORACLE_CATEGORY and pd.notna(n_target_trials)
             else all_protocols._first_existing(row, ("n_calibration_trials", "n_target_calibration_trials"), 0)
         )
         target_calibration_per_class = all_protocols._first_existing(row, ("target_calibration_per_class", "few_shot_target_calibration_per_class"))

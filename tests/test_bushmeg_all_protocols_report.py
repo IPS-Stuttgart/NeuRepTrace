@@ -7,6 +7,7 @@ from neureptrace.bushmeg_all_protocols_report import (
     LEADERBOARD_COLUMNS,
     build_bushmeg_all_protocols_report,
     build_leaderboard,
+    build_protocol_summary,
     build_protocol3_kshot_leaderboard,
     build_subject_summary,
 )
@@ -129,6 +130,42 @@ def test_bushmeg_all_protocols_report_writes_expected_outputs(tmp_path) -> None:
         assert path.stat().st_size > 0
 
     assert "BUSH-MEG All-Protocols Report" in result.report_md.read_text(encoding="utf-8")
+
+
+def test_oracle_diagnostics_stay_out_of_rankings_and_preserve_explicit_p4(tmp_path) -> None:
+    summary = pd.DataFrame([
+        {"method": "held_out", "protocol_category": 4, "protocol": "P4", "balanced_accuracy": 0.6},
+        {"method": "legacy", "protocol_category": 4, "balanced_accuracy": 0.99},
+        {"method": "tagged", "protocol": "O", "balanced_accuracy": 0.98},
+        {"method": "debug", "protocol_category": 4, "protocol": "P4", "debug_upper_bound": True, "balanced_accuracy": 0.97},
+        {"method": "from_metadata", "protocol_category": 1, "balanced_accuracy": 0.96},
+    ]).assign(outer_test_subject="1")
+    summary.to_csv(tmp_path / "summary.csv", index=False)
+    pd.DataFrame([{"method": "from_metadata", "protocol": "O"}]).to_csv(tmp_path / "method_metadata.csv", index=False)
+    result = build_bushmeg_all_protocols_report(
+        summary_csv=tmp_path / "summary.csv", method_metadata_csv=tmp_path / "method_metadata.csv", out_dir=tmp_path
+    )
+    assert pd.read_csv(result.leaderboard_csv)["protocol"].tolist() == ["P4"]
+    assert result.protocol_summary["mean_balanced_accuracy"].tolist() == [0.6]
+    assert build_protocol_summary(summary, result.leaderboard)["mean_balanced_accuracy"].tolist() == [0.6]
+    assert result.subject_summary["method"].tolist() == ["held_out"]
+    report = result.report_md.read_text(encoding="utf-8")
+    assert "P4 `held_out`" in report
+    assert "## Oracle O" in report and "Excluded 4" in report
+    assert "`legacy`" not in report
+    assert len(pd.read_csv(tmp_path / "summary.csv")) == 5
+
+
+def test_historical_oracle_only_report_has_no_winner(tmp_path) -> None:
+    pd.DataFrame([{"method": "oracle", "protocol_category": 4, "balanced_accuracy": 1.0}]).to_csv(tmp_path / "summary.csv", index=False)
+    result = build_bushmeg_all_protocols_report(
+        summary_csv=tmp_path / "summary.csv", method_metadata_csv=tmp_path / "missing.csv", out_dir=tmp_path
+    )
+    assert result.leaderboard.empty and result.protocol_summary.empty
+    assert pd.read_csv(result.protocol_summary_csv).empty
+    report = result.report_md.read_text(encoding="utf-8")
+    assert "## Oracle O" in report
+    assert "100.00%" not in report
 
 
 def test_protocol3_kshot_tables_and_plots_are_written(tmp_path) -> None:

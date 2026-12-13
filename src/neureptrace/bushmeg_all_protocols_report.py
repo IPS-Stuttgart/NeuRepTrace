@@ -15,10 +15,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from neureptrace.bushmeg_all_protocols import oracle_row_mask
+
 DEFAULT_RESULTS_DIR = Path("results/bush_meg/all_protocols")
 
 LEADERBOARD_COLUMNS = [
     "protocol_category",
+    "protocol",
     "method",
     "method_family",
     "mean_balanced_accuracy",
@@ -34,6 +37,10 @@ LEADERBOARD_COLUMNS = [
     "valid_for_zero_calibration",
     "valid_for_strict_source_only",
     "debug_upper_bound",
+]
+PROTOCOL_SUMMARY_COLUMNS = [
+    "protocol_category", "n_methods", "n_runnable_methods", "n_skipped_methods", "n_subjects", "n_rows",
+    "mean_balanced_accuracy", "sem_balanced_accuracy", "mean_accuracy", "mean_log_loss", "mean_brier", "mean_ece",
 ]
 SUBJECT_SUMMARY_COLUMNS = [
     "protocol_category",
@@ -153,7 +160,7 @@ def _metadata_index(metadata: pd.DataFrame) -> pd.DataFrame:
     if metadata.empty or "method" not in metadata.columns:
         return pd.DataFrame(columns=["method", "n_skipped"])
     aggregations: dict[str, Any] = {"n_skipped": ("_skipped", "sum")}
-    for column in ("protocol_category", "method_family", *BOOL_COLUMNS):
+    for column in ("protocol_category", "protocol", "method_family", *BOOL_COLUMNS):
         if column in metadata.columns:
             aggregations[column] = (column, "first")
     return metadata.assign(_skipped=_status_skipped(metadata).astype(int)).groupby("method", dropna=False).agg(**aggregations).reset_index()
@@ -187,13 +194,23 @@ def _metric_row(group: pd.DataFrame) -> dict[str, Any]:
 
 
 def build_leaderboard(summary: pd.DataFrame, method_metadata: pd.DataFrame) -> pd.DataFrame:
-    """Build a method-level leaderboard, including skipped-only methods from metadata."""
+    """Rank benchmark methods only, including skipped-only methods from metadata."""
 
+    # Either table may carry the only oracle marker in an archived run.
+    excluded = set()
+    for frame in (summary, method_metadata):
+        if "method" in frame:
+            excluded.update(frame.loc[oracle_row_mask(frame), "method"])
+    if excluded:
+        if "method" in summary:
+            summary = summary.loc[~summary["method"].isin(excluded)]
+        if "method" in method_metadata:
+            method_metadata = method_metadata.loc[~method_metadata["method"].isin(excluded)]
     metadata = _metadata_index(method_metadata)
     rows: list[dict[str, Any]] = []
     if not summary.empty and "method" in summary.columns:
         work = _prepare_summary(summary, unknown_family=False)
-        group_columns = ["protocol_category", "method", "method_family", *(column for column in BOOL_COLUMNS if column in work.columns)]
+        group_columns = ["protocol_category", "method", "method_family", *(column for column in ("protocol", *BOOL_COLUMNS) if column in work.columns)]
         for keys, group in work.groupby(group_columns, dropna=False):
             key_values = dict(zip(group_columns, keys if isinstance(keys, tuple) else (keys,), strict=True))
             rows.append({**key_values, **_metric_row(group), "n_subjects": int(group["outer_test_subject"].nunique()) if "outer_test_subject" in group.columns else 0, "n_rows": int(len(group))})
@@ -202,7 +219,7 @@ def build_leaderboard(summary: pd.DataFrame, method_metadata: pd.DataFrame) -> p
         leaderboard = pd.DataFrame(columns=[column for column in LEADERBOARD_COLUMNS if column != "n_skipped"])
     if not metadata.empty:
         leaderboard = leaderboard.merge(metadata, on="method", how="outer", suffixes=("", "_metadata"))
-        for column in ("protocol_category", "method_family", *BOOL_COLUMNS):
+        for column in ("protocol_category", "protocol", "method_family", *BOOL_COLUMNS):
             metadata_column = f"{column}_metadata"
             if metadata_column in leaderboard.columns:
                 leaderboard[column] = leaderboard[column].where(leaderboard[column].notna(), leaderboard[metadata_column]) if column in leaderboard.columns else leaderboard[metadata_column]
@@ -219,7 +236,8 @@ def build_leaderboard(summary: pd.DataFrame, method_metadata: pd.DataFrame) -> p
     for column in LEADERBOARD_COLUMNS:
         if column not in leaderboard.columns:
             leaderboard[column] = np.nan
-    leaderboard = leaderboard[LEADERBOARD_COLUMNS].assign(_protocol_sort=pd.to_numeric(leaderboard["protocol_category"], errors="coerce"))
+    leaderboard = leaderboard.loc[~leaderboard["debug_upper_bound"].astype(bool), LEADERBOARD_COLUMNS]
+    leaderboard = leaderboard.assign(_protocol_sort=pd.to_numeric(leaderboard["protocol_category"], errors="coerce"))
     return leaderboard.sort_values(["_protocol_sort", "mean_balanced_accuracy"], ascending=[True, False], na_position="last", kind="mergesort").drop(columns=["_protocol_sort"]).reset_index(drop=True)
 
 
@@ -227,16 +245,23 @@ def build_protocol_summary(summary: pd.DataFrame, leaderboard: pd.DataFrame) -> 
     """Summarize performance and method counts by protocol."""
 
     if "protocol_category" not in leaderboard.columns:
-        return pd.DataFrame()
+        return pd.DataFrame(columns=PROTOCOL_SUMMARY_COLUMNS)
+    # P4 and legacy oracle O can share numeric category 4 in the same file.
+    # Only aggregate methods that passed the leaderboard's access checks.
+    leaderboard = leaderboard.loc[~oracle_row_mask(leaderboard)]
+    if "method" in summary and "method" in leaderboard:
+        summary = summary.loc[summary["method"].isin(leaderboard["method"])]
     summary_protocols = pd.to_numeric(summary["protocol_category"], errors="coerce") if "protocol_category" in summary.columns else pd.Series(dtype=float)
     leaderboard_protocols = pd.to_numeric(leaderboard["protocol_category"], errors="coerce")
     rows: list[dict[str, Any]] = []
-    for protocol_category in sorted(set(leaderboard_protocols.dropna().astype(int))):
+    for protocol_category in sorted(leaderboard_protocols.dropna().unique()):
+        if not np.isfinite(protocol_category):
+            continue
         subject_rows = summary.loc[summary_protocols == protocol_category] if "protocol_category" in summary.columns else pd.DataFrame()
         method_rows = leaderboard.loc[leaderboard_protocols == protocol_category]
         rows.append(
             {
-                "protocol_category": int(protocol_category),
+                "protocol_category": int(protocol_category) if float(protocol_category).is_integer() else float(protocol_category),
                 "n_methods": int(method_rows["method"].nunique()),
                 "n_runnable_methods": int(method_rows.loc[method_rows["n_rows"] > 0, "method"].nunique()),
                 "n_skipped_methods": int(method_rows.loc[method_rows["n_skipped"] > 0, "method"].nunique()),
@@ -250,7 +275,7 @@ def build_protocol_summary(summary: pd.DataFrame, leaderboard: pd.DataFrame) -> 
                 "mean_ece": _numeric_mean(subject_rows.get("ece", pd.Series(dtype=float))),
             }
         )
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows, columns=PROTOCOL_SUMMARY_COLUMNS)
 
 
 def build_subject_summary(summary: pd.DataFrame) -> pd.DataFrame:
@@ -471,21 +496,44 @@ def _format_percent(value: Any) -> str:
     return "NA" if pd.isna(value) else f"{float(value) * 100:.2f}%"
 
 
-def _write_markdown_report(path: Path, leaderboard: pd.DataFrame, protocol_summary: pd.DataFrame, skipped_methods: pd.DataFrame, protocol3_kshot_leaderboard: pd.DataFrame, protocol3_by_k: pd.DataFrame) -> None:
+def _format_protocol_label(value: Any) -> str:
+    numeric = pd.to_numeric(pd.Series([value]), errors="coerce").iloc[0]
+    if pd.notna(numeric) and np.isfinite(float(numeric)):
+        value_float = float(numeric)
+        return str(int(value_float)) if value_float.is_integer() else f"{value_float:g}"
+    return str(value)
+
+
+def _write_markdown_report(path: Path, leaderboard: pd.DataFrame, protocol_summary: pd.DataFrame, skipped_methods: pd.DataFrame, protocol3_kshot_leaderboard: pd.DataFrame, protocol3_by_k: pd.DataFrame, *, oracle_rows: int = 0) -> None:
     lines = ["# BUSH-MEG All-Protocols Report", "", f"- Methods in leaderboard: {leaderboard['method'].nunique() if 'method' in leaderboard.columns else 0}", f"- Skipped methods: {len(skipped_methods)}", "", "## Top Methods", ""]
     runnable = leaderboard.loc[leaderboard["n_rows"] > 0].copy()
     if runnable.empty:
         lines.append("No runnable result rows were found.")
     else:
         for _, row in runnable.sort_values("mean_balanced_accuracy", ascending=False).head(10).iterrows():
-            lines.append(f"- P{int(row['protocol_category'])} `{row['method']}`: {_format_percent(row['mean_balanced_accuracy'])} mean BA across {int(row['n_subjects'])} subject(s)")
+            lines.append(f"- P{_format_protocol_label(row['protocol_category'])} `{row['method']}`: {_format_percent(row['mean_balanced_accuracy'])} mean BA across {int(row['n_subjects'])} subject(s)")
     lines.extend(["", "## Protocol Summary", ""])
     if protocol_summary.empty:
         lines.append("No protocol summary rows were available.")
     else:
-        for _, row in protocol_summary.sort_values("protocol_category").iterrows():
-            lines.append(f"- P{int(row['protocol_category'])}: {_format_percent(row['mean_balanced_accuracy'])} mean BA, {int(row['n_runnable_methods'])} runnable method(s), {int(row['n_skipped_methods'])} skipped method(s)")
-    lines.extend(["", "## Interpretation Notes", "", "- Protocol 1 rows are strict source-only when `valid_for_strict_source_only` is true.", "- Protocol 2 rows may use unlabeled target features but not target labels for fitting.", "- Protocol 3 rows are calibrated target-label methods and are reported separately from zero-calibration Protocols 1/2.", "- Protocol 4 rows are oracle/debug upper bounds and should not be mixed into benchmark claims.", "", "", "## Protocol 3 K-Shot Summary", ""])
+        data = protocol_summary.assign(_protocol_sort=pd.to_numeric(protocol_summary["protocol_category"], errors="coerce")).sort_values("_protocol_sort", na_position="last").drop(columns="_protocol_sort")
+        for _, row in data.iterrows():
+            lines.append(f"- P{_format_protocol_label(row['protocol_category'])}: {_format_percent(row['mean_balanced_accuracy'])} mean BA, {int(row['n_runnable_methods'])} runnable method(s), {int(row['n_skipped_methods'])} skipped method(s)")
+    if oracle_rows:
+        lines.extend([
+            "", "## Oracle O", "",
+            f"Excluded {oracle_rows} diagnostic {'row' if oracle_rows == 1 else 'rows'} from rankings and plots. "
+            "The alignment uses evaluation labels. The original scores remain in `summary.csv`. "
+            "The manuscript's full-access oracle runs separately.",
+        ])
+    lines.extend([
+        "", "## Interpretation Notes", "",
+        "- Protocol 1 rows are strict source-only when `valid_for_strict_source_only` is true.",
+        "- Protocol 2 rows may use unlabeled target features but no target labels for fitting.",
+        "- Protocol 3 uses labeled calibration trials disjoint from evaluation.",
+        "- The paper reserves P4 for disjoint target-only training. Legacy category 4 identifies oracle O.",
+        "", "## Protocol 3 K-Shot Summary", "",
+    ])
     if protocol3_by_k.empty:
         lines.append("No Protocol 3 k-shot rows were available.")
     else:
@@ -509,6 +557,12 @@ def build_bushmeg_all_protocols_report(*, summary_csv: str | Path = DEFAULT_RESU
     figures_dir.mkdir(parents=True, exist_ok=True)
     summary, method_metadata = _read_csv_or_empty(summary_path), _read_csv_or_empty(metadata_path)
     leaderboard = build_leaderboard(summary, method_metadata)
+    # Restrict all downstream comparisons, including P3 deltas, to ranked methods.
+    oracle_rows = 0
+    if "method" in summary:
+        excluded = ~summary["method"].isin(leaderboard["method"])
+        oracle_rows = int(excluded.sum())
+        summary = summary.loc[~excluded]
     protocol_summary = build_protocol_summary(summary, leaderboard)
     subject_summary = build_subject_summary(summary)
     skipped_methods = build_skipped_methods(method_metadata)
@@ -540,7 +594,7 @@ def build_bushmeg_all_protocols_report(*, summary_csv: str | Path = DEFAULT_RESU
     _plot_balanced_accuracy_by_protocol(protocol_summary, paths["balanced_accuracy_by_protocol_png"])
     _plot_protocol3_accuracy_by_k(protocol3_kshot_leaderboard, paths["protocol3_accuracy_by_k_png"])
     _plot_protocol3_delta_by_k(protocol3_kshot_leaderboard, paths["protocol3_delta_by_k_png"])
-    _write_markdown_report(paths["report_md"], leaderboard, protocol_summary, skipped_methods, protocol3_kshot_leaderboard, protocol3_by_k)
+    _write_markdown_report(paths["report_md"], leaderboard, protocol_summary, skipped_methods, protocol3_kshot_leaderboard, protocol3_by_k, oracle_rows=oracle_rows)
     return AllProtocolsReportResult(**paths, leaderboard=leaderboard, protocol_summary=protocol_summary, subject_summary=subject_summary, skipped_methods=skipped_methods, protocol3_kshot_leaderboard=protocol3_kshot_leaderboard, protocol3_by_k=protocol3_by_k, protocol3_delta_vs_source_only=protocol3_delta_vs_source_only)
 
 

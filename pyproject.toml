@@ -13,6 +13,7 @@ packages = [
 [tool.poetry.scripts]
 neureptrace = "neureptrace.cli:main"
 neureptrace-benchmark = "neureptrace.benchmark:main"
+neureptrace-neural-decode = "neureptrace.neural_decode:main"
 neureptrace-bushmeg-data = "neureptrace.bushmeg_data:main"
 neureptrace-bushmeg-source-loso = "neureptrace.bushmeg_source_loso:main"
 neureptrace-bushmeg-source-loso-ensemble = "neureptrace.bushmeg_source_loso_ensemble:main"
@@ -24,6 +25,7 @@ neureptrace-bushmeg-covariance-loso = "neureptrace.bushmeg_covariance_loso:main"
 neureptrace-bushmeg-diagnostics = "neureptrace.bushmeg_diagnostics:main"
 neureptrace-bushmeg-supervised-lowrank-loso = "neureptrace.bushmeg_supervised_lowrank_loso:main"
 neureptrace-bushmeg-loso-decode = "neureptrace.bushmeg_loso_decode:main"
+neureptrace-bushmeg-oracle = "neureptrace.bushmeg_oracle:main"
 neureptrace-bushmeg-protocol4-oracle = "neureptrace.bushmeg_protocol4_oracle:main"
 neureptrace-bushmeg-category2-autoencoder-loso = "neureptrace.bushmeg_category2_autoencoder_loso:main"
 neureptrace-katja-julia-window-benchmark = "neureptrace.katja_julia_window_benchmark:main"
@@ -92,12 +94,14 @@ scikit-learn = "*"
 xgboost = { version = "*", optional = true }
 torch = { version = "*", optional = true }
 pytorch-lightning = { version = "*", optional = true }
+braindecode = { version = ">=2.1,<3", optional = true }
 
 [tool.poetry.extras]
+braindecode = ["torch", "braindecode"]
 xgboost = ["xgboost"]
 torch = ["torch", "pytorch-lightning"]
 ml = ["xgboost", "torch", "pytorch-lightning"]
-all = ["xgboost", "torch", "pytorch-lightning"]
+all = ["xgboost", "torch", "pytorch-lightning", "braindecode"]
 
 [tool.poetry.group.dev.dependencies]
 pytest = "*"
@@ -113,6 +117,10 @@ check_untyped_defs = true
 
 [tool.ruff]
 line-length = 180
+
+[tool.ruff.lint]
+# Preserve the pre-0.16 default rule set across Ruff upgrades.
+select = ["E4", "E7", "E9", "F"]
 
 [tool.isort]
 profile = "black"

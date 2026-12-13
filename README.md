@@ -35,6 +35,9 @@ NeuRepTrace currently provides tools for:
 - calibrated classification metrics, including Brier score and expected
   calibration error;
 - calibration-aware reports and reliability-bin diagnostics;
+- optional [Braindecode models](docs/neural-decoders.md) for source-only and
+  within-subject evaluation, including EEGNet, ShallowNet, BaseNet, EEGNeX,
+  EEGTCNet, CTNet, ATCNet and FBCNet on M/EEG epochs;
 - standard decoder baselines, including logistic regression, LDA, and
   calibrated linear SVM;
 - grouped cross-validation for session- or run-aware benchmarks; and
@@ -106,6 +109,12 @@ remain available for source-checkout debugging.
 Use `neureptrace --list-commands` to inspect the grouped command inventory, or
 `neureptrace help <command>` to open command-specific help without remembering
 whether a workflow also has a direct console-script entry point.
+
+For [BUSH-MEG oracle diagnostics](docs/bushmeg-paired-oracle-diagnostics.md),
+run `neureptrace bushmeg-oracle --help`. Choose `full_access` for the
+manuscript oracle O, `alignment_debug` for configurable alignment methods,
+or `matched_overlap` to measure the effect of trial reuse. The paper's
+held-out P4 comparison runs separately in `bushmeg_protocol_controls`.
 
 ## Quickstart
 

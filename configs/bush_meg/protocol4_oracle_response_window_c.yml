@@ -51,8 +51,8 @@ decoding:
     label_shuffle_seed: 13
 
 source_loso:
-    # Protocol 4 is a debug upper bound. The dedicated
-    # neureptrace-bushmeg-protocol4-oracle command overrides the alignment
+    # The filename preserves the legacy category number. The dedicated
+    # neureptrace-bushmeg-oracle alignment_debug command overrides the alignment
     # method for each requested oracle method (procrustes, hyperalignment, mcca,
     # or contrastive) and requires --include-oracle.
     group_column: participant

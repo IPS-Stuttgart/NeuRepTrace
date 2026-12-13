@@ -183,10 +183,11 @@ all_protocols:
             - semi_supervised_lora_few_shot_k16
             - target_calibrated_gan
             - target_calibrated_diffusion
-        protocol4_oracle_debug:
+        oracle_alignment_debug: &oracle_alignment_debug
             - oracle_target_calibrated_procrustes
             - oracle_target_calibrated_hyperalignment
             - oracle_target_calibrated_mcca
+        protocol4_oracle_debug: *oracle_alignment_debug
     method_settings:
         supervised_lowrank_loso:
             heavy: true
