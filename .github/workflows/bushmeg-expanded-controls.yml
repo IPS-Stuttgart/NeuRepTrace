@@ -1,0 +1,121 @@
+name: BUSH-MEG expanded controls
+
+on:
+    push:
+        branches: [experiment/bushmeg-expanded-controls]
+        paths:
+            - .github/workflows/bushmeg-expanded-controls.yml
+            - experiments/bushmeg_expanded_controls.py
+            - experiments/bushmeg_expanded_linear.py
+            - experiments/bushmeg_expanded_neural.py
+            - experiments/bushmeg_expanded_report.py
+
+permissions:
+    contents: read
+
+concurrency:
+    group: bushmeg-atcnet-controls
+    cancel-in-progress: false
+
+jobs:
+    controls:
+        runs-on: [self-hosted, Linux, X64, nvidia-smi, data-katja-button-press-v1]
+        timeout-minutes: 1800
+        env:
+            OMP_NUM_THREADS: "8"
+            MKL_NUM_THREADS: "8"
+            OPENBLAS_NUM_THREADS: "8"
+            PYTHONUNBUFFERED: "1"
+            PIP_DISABLE_PIP_VERSION_CHECK: "1"
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-python@v7
+              with:
+                  python-version: "3.12"
+            - name: Prepare temporary storage and reproduce the software environment
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  umask 077
+                  tmp=$(mktemp -d "$RUNNER_TEMP/bush-expanded.XXXXXXXX")
+                  echo "PILOT_TMP=$tmp" >> "$GITHUB_ENV"
+                  python -m venv "$tmp/env"
+                  echo "$tmp/env/bin" >> "$GITHUB_PATH"
+                  "$tmp/env/bin/python" -m pip install -q --upgrade pip
+                  "$tmp/env/bin/python" -m pip install -q torch==2.8.0 torchaudio==2.8.0 braindecode==2.1.0 skorch==1.4.0 numpy==2.5.5 scipy==1.18.1 scikit-learn==1.10.0 mne==1.13.2 pytest .
+                  "$tmp/env/bin/python" -m pip check
+                  nvidia-smi --query-gpu=name,driver_version,memory.free --format=csv
+                  free -h
+                  "$tmp/env/bin/python" - <<'PY'
+                  import torch
+                  from importlib.metadata import version
+                  expected = {"torch":"2.8.0","torchaudio":"2.8.0","braindecode":"2.1.0","skorch":"1.4.0","numpy":"2.5.5","scipy":"1.18.1","scikit-learn":"1.10.0","mne":"1.13.2"}
+                  assert all(version(name) == value for name, value in expected.items())
+                  assert torch.cuda.is_available()
+                  print("Pinned package versions verified")
+                  PY
+            - name: Check selection independence, resume invariants and paired aggregation
+              run: python -m pytest -q experiments/test_bushmeg_expanded_controls.py experiments/test_bushmeg_expanded_linear.py experiments/test_bushmeg_expanded_neural.py experiments/test_bushmeg_expanded_report.py experiments/test_bushmeg_atcnet_controls.py
+            - name: Validate resources, fingerprints and two held-out segments
+              run: python experiments/bushmeg_expanded_controls.py prepare
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg-expanded-prepare-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: Expand the whitened DCT regularization search
+              continue-on-error: true
+              run: python experiments/bushmeg_expanded_controls.py linear-dct-white
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg-expanded-linear-dct-white-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: Expand the channel-scaled DCT regularization search
+              continue-on-error: true
+              run: python experiments/bushmeg_expanded_controls.py linear-dct
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg-expanded-linear-dct-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: Repeat ATCNet on the frozen segment with inner epoch selection
+              continue-on-error: true
+              run: python experiments/bushmeg_expanded_controls.py neural-frozen
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg-expanded-neural-frozen-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: Repeat ATCNet on the fixed alternative segment
+              continue-on-error: true
+              run: python experiments/bushmeg_expanded_controls.py neural-alternate
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg-expanded-neural-alternate-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: Expand raw-input logistic with one memory-bounded worker
+              continue-on-error: true
+              run: python experiments/bushmeg_expanded_controls.py linear-raw
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg-expanded-linear-raw-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: Validate all 851 scalar scores and report
+              run: python experiments/bushmeg_expanded_controls.py finish
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg-expanded-finish-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: Remove temporary input arrays and environment
+              if: always()
+              shell: bash
+              run: |
+                  if [[ "${PILOT_TMP:-}" == "$RUNNER_TEMP"/bush-expanded.???????? ]]; then
+                      rm -rf -- "$PILOT_TMP"
+                  fi
