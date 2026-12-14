@@ -367,13 +367,17 @@ def fit_predict(model_name, train, labels, test, times, sfreq, training, seed):
             fit_seconds, predict_seconds = time.perf_counter() - started, 0.0
             details["timing_note"] = "LDA solve and evaluation scored together in fit_seconds"
         else:
+            # Keep the matched feature values, but let L-BFGS optimize in double
+            # precision. Float32 convergence can depend on rounding at the
+            # historical 1e-9 tolerance. Do not relax the convergence gate.
+            x, z = np.asarray(x, dtype=np.float64), np.asarray(z, dtype=np.float64)
             decoder = _fit_decoder(x, labels, np.unique(labels))
             fit_seconds = time.perf_counter() - started
             prediction_started = time.perf_counter()
             probabilities = decoder.predict_proba(z)
             predict_seconds = time.perf_counter() - prediction_started
             classes = decoder.classes_
-            details.update(C=1.0, total_weight=128.0, solver="lbfgs", tol=1e-9, max_iter=2000, iterations=int(max(decoder.n_iter_)))
+            details.update(C=1.0, total_weight=128.0, solver="lbfgs", tol=1e-9, max_iter=2000, optimization_dtype="float64", iterations=int(max(decoder.n_iter_)))
         peak = 0.0
     probabilities = validate_probability_inputs(probabilities)[0]
     return np.asarray(classes), probabilities, dict(fit_seconds=fit_seconds, predict_seconds=predict_seconds, peak_cuda_mib=peak, model_kwargs=json.dumps(details, sort_keys=True), history=history)

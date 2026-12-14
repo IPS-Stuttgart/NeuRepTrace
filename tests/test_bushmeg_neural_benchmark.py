@@ -200,6 +200,7 @@ def test_raw_logistic_and_actual_brain_decoder_share_channel_scaler(monkeypatch)
             return np.full((len(inputs), 3), 1 / 3)
 
     def classical_fit(inputs, labels_in, classes):
+        assert inputs.dtype == np.float64
         captured["raw_train"] = inputs.copy()
         np.testing.assert_array_equal(labels_in, labels)
         np.testing.assert_array_equal(classes, np.unique(labels))
@@ -227,6 +228,7 @@ def test_raw_logistic_and_actual_brain_decoder_share_channel_scaler(monkeypatch)
         np.testing.assert_array_equal(classes, np.unique(labels))
     np.testing.assert_allclose(captured["raw_train"].reshape(train.shape), captured["neural_train"], rtol=2e-6, atol=2e-7)
     np.testing.assert_allclose(captured["raw_test"].reshape(test.shape), captured["neural_test"], rtol=2e-6, atol=2e-7)
+    assert captured["raw_test"].dtype == np.float64
     np.testing.assert_allclose(captured["neural_train"].mean(axis=(0, 2)), 0, atol=2e-7)
     np.testing.assert_allclose(captured["neural_train"].std(axis=(0, 2)), 1, atol=2e-7)
     saved = {name: values.copy() for name, values in captured.items()}

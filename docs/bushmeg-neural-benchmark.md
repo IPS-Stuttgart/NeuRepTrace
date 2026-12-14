@@ -380,8 +380,79 @@ python -m pytest -q \
   tests/test_bushmeg_neural_benchmark.py tests/test_bushmeg_neural_report.py
 ```
 
-The dedicated GitHub workflow runs only these synthetic checks and uploads
-synthetic reports. Real experiments require the private host and commands
-above. Physical photograph identity across participants and certification of
+The `bushmeg-neural-benchmark-smoke.yml` workflow runs these synthetic checks
+and uploads synthetic reports. A separate bounded private-data workflow is
+described below. Physical photograph identity across participants and certification of
 the inferred clock segments as acquisition runs remain the paper's existing
 provenance questions; the benchmark does not resolve them by renaming codes.
+
+## Bounded GitHub Actions GPU pilot
+
+`.github/workflows/bushmeg-matched-neural-pilot.yml` runs the focused regression
+checks on a hosted CPU runner, then queues a real-data pilot on the established
+self-hosted runner labels `[self-hosted, Linux, X64, nvidia-smi,
+data-katja-button-press-v1]`. It has its own concurrency group and a 120-minute
+job timeout. It does not cancel the separate ATCNet controls workflow. A push
+touching its listed benchmark paths on `feat/bushmeg-matched-neural-benchmark`
+starts the workflow; `workflow_dispatch` is also declared.
+
+The checked-in pilot entry point fixes the following settings before seeing
+held-out scores:
+
+| Setting | Evoked | Spectral |
+| --- | --- | --- |
+| Targets / access | Participants 1 and 2, `target_full` | Same |
+| Original segment split | 576 training / 144 evaluation trials each | Same |
+| Models | Raw logistic, DCT logistic, DCT LDA, EEGNet, EEGNeX, EEGTCNet, CTNet, ATCNet | Raw logistic, bandpower logistic, bandpower LDA, ShallowNet, FBCNet |
+| Planned fits | 16, including 10 neural | 10, including 4 neural |
+| Epochs / model seed | 5 / 13 | 5 / 13 |
+| Batch / CPU threads | 16 / 4 | 4 / 4 |
+| Between-fit time limit | 1800 seconds | 1800 seconds |
+
+This is an execution and cost pilot. Two participants and five epochs do not
+establish a population accuracy ranking or a converged neural result. The
+normal full-cohort configurations remain separate. Logistic optimization
+uses float64 with the original C=1, total weight=128, tol=1e-9 and 2000-iteration
+limit; convergence warnings remain errors and are counted as failed fits.
+
+The GPU job uses the existing private data cache, an isolated virtual
+environment, the pinned Python dependencies, and the matching PyTorch 2.6.0 /
+torchaudio 2.6.0 CUDA 12.4 wheels. CUDA availability and backend versions must
+pass preflight. It chooses the GPU with the most free memory at setup; this is
+not a reservation mechanism for non-Actions workloads.
+
+Before training, the wrapper hashes all 23 original files and checks the
+published aggregate fingerprint. Reading those bytes verifies identity only:
+source arrays and source labels do not enter either pilot fit. The benchmark
+then verifies each target file against that inventory and reproduces the
+frozen held-out segment. The strict measured two-second window remains
+mandatory for the spectral track. A missing interval is an explicit failed
+preflight, with no synthetic padding or shorter replacement.
+
+On an already provisioned GPU host, the workflow phases can be reproduced as:
+
+```bash
+umask 077
+pilot_dir=$(mktemp -d "${TMPDIR:-/tmp}/bush-neural-pilot.XXXXXXXX")
+python scripts/bushmeg/run_neural_actions_pilot.py --work-dir "$pilot_dir" --phase verify
+python scripts/bushmeg/run_neural_actions_pilot.py --work-dir "$pilot_dir" --phase evoked
+python scripts/bushmeg/run_neural_actions_pilot.py --work-dir "$pilot_dir" --phase spectral
+python scripts/bushmeg/run_neural_actions_pilot.py --work-dir "$pilot_dir" --phase report
+```
+
+Each phase writes a sanitized status receipt. The report phase produces paired
+metrics even when only one track completed, and returns a failing exit status
+unless all 26 planned fits and both reports completed. Artifact presence alone
+is not a completion claim. The Actions job uploads only its explicitly
+constructed `public/` directory: status receipts and strict allowlisted
+participant summaries with fresh, shared pseudonyms across both tracks.
+Original IDs, trial predictions, input hashes, source paths and error traces
+are excluded. The pseudonym mapping is not exported. Full local reports and
+diagnostic logs stay private; Actions deletes its owned temporary directory
+at the end. A hard runner shutdown can prevent that cleanup step.
+
+Public artifacts expire after 14 days. The source commit and execution receipt
+identify the run; download the compact artifact when preserving results for
+the paper. Actual private-data and GPU execution must be established from the
+specific Actions run and its status receipts, not from these configuration
+files or the previous CPU synthetic tests.
