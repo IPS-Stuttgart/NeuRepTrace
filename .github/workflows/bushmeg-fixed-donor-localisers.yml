@@ -1,0 +1,143 @@
+name: BUSH-MEG fixed-donor localisers
+on:
+    workflow_dispatch:
+    push:
+        branches: [experiment/bushmeg-fixed-donor-localisers]
+        paths:
+            - .github/workflows/bushmeg-fixed-donor-localisers.yml
+            - experiments/bushmeg_localiser_*.py
+            - experiments/test_bushmeg_localiser_*.py
+            - configs/bush_meg/fixed_donor_localisers.json
+permissions:
+    contents: read
+# Queue behind the existing expanded-controls study; do not cancel that work.
+concurrency:
+    group: bushmeg-atcnet-controls
+    cancel-in-progress: false
+jobs:
+    fixed-donor-study:
+        runs-on: [self-hosted, Linux, X64, nvidia-smi, data-katja-button-press-v1]
+        timeout-minutes: 1800
+        env:
+            OMP_NUM_THREADS: "8"
+            MKL_NUM_THREADS: "8"
+            OPENBLAS_NUM_THREADS: "8"
+            PYTHONUNBUFFERED: "1"
+            PYTHONDONTWRITEBYTECODE: "1"
+            PIP_DISABLE_PIP_VERSION_CHECK: "1"
+            MPLBACKEND: Agg
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-python@v7
+              with:
+                  python-version: "3.12"
+            - name: Prepare private cache, public output and executable environment
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  umask 077
+                  python - <<'PY'
+                  import json, os, shutil, tempfile
+                  from pathlib import Path
+                  env_root = Path(os.environ["RUNNER_TEMP"])
+                  if shutil.disk_usage(env_root).free < 8 * 1024**3:
+                      raise RuntimeError("The temporary software environment requires 8 GiB free")
+                  cache_root = None
+                  for candidate in (Path("/mnt/lexar4tb"), Path("/mnt/lexar4tb/datasets"), Path.home() / ".cache"):
+                      if candidate.is_dir() and os.access(candidate, os.W_OK | os.X_OK) and shutil.disk_usage(candidate).free >= 16 * 1024**3:
+                          cache_root = candidate / "neureptrace-fixed-donor-private"
+                          cache_root.mkdir(mode=0o700, exist_ok=True)
+                          cache_root.chmod(0o700)
+                          break
+                  if cache_root is None:
+                      raise RuntimeError("No private cache filesystem has the required free space")
+                  task_root = Path(tempfile.mkdtemp(prefix="bush-localisers.", dir=env_root))
+                  marker = {"run": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"]}
+                  (task_root / "created-by-workflow.json").write_text(json.dumps(marker))
+                  (task_root / "public").mkdir(mode=0o700)
+                  with open(os.environ["GITHUB_ENV"], "a") as stream:
+                      stream.write(f"LOCALISER_TMP={task_root}\nLOCALISER_PRIVATE={cache_root}\n")
+                  PY
+            - name: Install and verify the analysis environment
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  umask 077
+                  python -m venv "$LOCALISER_TMP/env"
+                  echo "$LOCALISER_TMP/env/bin" >> "$GITHUB_PATH"
+                  "$LOCALISER_TMP/env/bin/python" -m pip install -q --upgrade pip
+                  "$LOCALISER_TMP/env/bin/python" -m pip install -q torch==2.8.0 torchaudio==2.8.0 braindecode==2.1.0 skorch==1.4.0 numpy==2.5.5 scipy==1.18.1 scikit-learn==1.10.0 mne==1.13.2 'cupy-cuda12x>=13.6,<14' matplotlib pytest .
+                  "$LOCALISER_TMP/env/bin/python" -m pip check
+                  "$LOCALISER_TMP/env/bin/python" -m pip freeze > "$LOCALISER_TMP/public/environment-freeze.txt"
+                  nvidia-smi --query-gpu=name,driver_version,memory.free --format=csv
+                  "$LOCALISER_TMP/env/bin/python" - <<'PY'
+                  import cupy, torch
+                  from importlib.metadata import version
+                  expected = {"torch":"2.8.0","torchaudio":"2.8.0","braindecode":"2.1.0","skorch":"1.4.0","numpy":"2.5.5","scipy":"1.18.1","scikit-learn":"1.10.0","mne":"1.13.2"}
+                  assert all(version(name) == value for name, value in expected.items())
+                  assert torch.cuda.is_available()
+                  assert float(cupy.arange(3).sum()) == 3.0
+                  print("Core package versions, PyTorch CUDA and CuPy verified")
+                  PY
+            - name: Verify information access, immutable checkpoints and paired reporting
+              env:
+                  PYTHONPATH: src:experiments
+              run: python -m pytest -q experiments/test_bushmeg_localiser_*.py
+            - name: Freeze cohort, trial membership and provenance
+              run: python experiments/bushmeg_localiser_run.py prepare --device cuda --private-dir "$LOCALISER_PRIVATE" --output-dir "$LOCALISER_TMP/public"
+            - name: Audit supplied photograph and session registries
+              run: python experiments/bushmeg_localiser_provenance.py --registry-dir "${BUSH_LOCALISER_PROVENANCE_DIR:-configs/bush_meg/localiser_provenance}" --output "$LOCALISER_TMP/public/provenance.json"
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg-fixed-donor-design-${{ github.run_attempt }}
+                  path: ${{ env.LOCALISER_TMP }}/public/
+                  if-no-files-found: error
+            - name: Fit chronological classical learning curves
+              continue-on-error: true
+              run: python experiments/bushmeg_localiser_run.py classical --policies chronological --device cuda --private-dir "$LOCALISER_PRIVATE" --output-dir "$LOCALISER_TMP/public"
+            - name: Report the primary classical comparison or its missing cells
+              run: python experiments/bushmeg_localiser_run.py report --policies chronological --stages classical --device cuda --private-dir "$LOCALISER_PRIVATE" --output-dir "$LOCALISER_TMP/public"
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg-fixed-donor-chronological-${{ github.run_attempt }}
+                  path: ${{ env.LOCALISER_TMP }}/public/
+                  if-no-files-found: error
+            - name: Fit source, fine-tuned and matched target-only ATCNet
+              continue-on-error: true
+              run: python experiments/bushmeg_localiser_run.py neural --policies chronological --device cuda --private-dir "$LOCALISER_PRIVATE" --output-dir "$LOCALISER_TMP/public"
+            - name: Report chronological classical and neural comparisons
+              run: python experiments/bushmeg_localiser_run.py report --policies chronological --device cuda --private-dir "$LOCALISER_PRIVATE" --output-dir "$LOCALISER_TMP/public"
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg-fixed-donor-neural-${{ github.run_attempt }}
+                  path: ${{ env.LOCALISER_TMP }}/public/
+                  if-no-files-found: error
+            - name: Fit five nested random-draw sensitivity curves
+              continue-on-error: true
+              run: python experiments/bushmeg_localiser_run.py classical --policies random --device cuda --private-dir "$LOCALISER_PRIVATE" --output-dir "$LOCALISER_TMP/public"
+            - name: Require every planned score and produce the final report
+              run: python experiments/bushmeg_localiser_run.py finish --device cuda --private-dir "$LOCALISER_PRIVATE" --output-dir "$LOCALISER_TMP/public"
+            - uses: actions/upload-artifact@v7
+              if: always() && env.LOCALISER_TMP != ''
+              with:
+                  name: bushmeg-fixed-donor-final-${{ github.run_attempt }}
+                  path: ${{ env.LOCALISER_TMP }}/public/
+                  if-no-files-found: warn
+            - name: Remove this run's temporary environment and output
+              if: always()
+              shell: bash
+              run: |
+                  python - <<'PY'
+                  import json, os, shutil
+                  from pathlib import Path
+                  if os.getenv("LOCALISER_TMP"):
+                      path = Path(os.environ["LOCALISER_TMP"])
+                      root = Path(os.environ["RUNNER_TEMP"])
+                      marker = path / "created-by-workflow.json"
+                      expected = {"run": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"]}
+                      if path.is_dir() and not path.is_symlink() and path.resolve().parent == root.resolve():
+                          if path.name.startswith("bush-localisers.") and marker.is_file() and json.loads(marker.read_text()) == expected:
+                              shutil.rmtree(path)
+                  PY
