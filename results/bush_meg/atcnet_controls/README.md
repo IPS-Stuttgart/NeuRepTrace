@@ -1,0 +1,9 @@
+# Completed ATCNet controls
+
+All 15 protocol/model comparisons across 23 participants completed successfully in [run 49211317051](https://github.com/IPS-Stuttgart/NeuRepTrace/actions/runs/49211317051), attempt 4. The data/code fingerprints and all 345 private scalar score records passed the workflow's completeness checks. The final archive digest was verified before these group summaries were committed. See [provenance.json](provenance.json), [report.md](report.md) and [summary.csv](summary.csv).
+
+The earlier [interim snapshot](interim/README.md) is preserved. Its missing raw-input comparison is now complete. Raw logistic reaches 13.59% cross-participant balanced accuracy and 31.61% within-participant accuracy. The paired seed-13 ATCNet reference reaches 17.00% across participants, a +3.41 percentage-point mean difference against raw logistic with descriptive 95% interval [1.84, 4.98], and 18 wins, 2 ties and 3 losses. The best tuned DCT transfer control reaches 13.98%. Within participants, the tuned whitened DCT pipeline reaches 57.40%, while ATCNet at 80 epochs reaches 58.15%.
+
+The raw control uses the neural response samples and channel scaler. Its remaining regularization limitation is explicit in [regularization.csv](regularization.csv): the strongest tested penalty, C=0.001, is selected in 21/23 P1 folds and 17/23 P4 folds. The expanded experiment therefore extends the lower end of the grid. It also extends the upper end for P4, where the whitened baseline often selected C=1, and repeats ATCNet across three seeds and two held-out segments with inner epoch selection.
+
+The paired intervals are descriptive. These analyses follow model selection, share source training sets in P1, and evaluate exported stimulus codes. They do not establish photograph identity across people or independent confirmatory evidence.
