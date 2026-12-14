@@ -1,0 +1,24 @@
+{
+  "repository": "IPS-Stuttgart/NeuRepTrace",
+  "commit": "0920a42dd6e9a127bde75e14c87d55e70e8633ca",
+  "run_id": 49135409737,
+  "artifact_id": 16705723858,
+  "digest": "sha256:c046d50af33cfd1421f93c2ea0a667c0c421b3c294d04118709aed002a1ca223",
+  "verification": "SHA-256 verified. Full grid has 460 scores including 414 neural fits and 46 classical fits. Summaries match averages of individual seed summaries.",
+  "software": {
+    "torch": "2.8.0",
+    "torchaudio": "2.8.0",
+    "braindecode": "2.1.0",
+    "skorch": "1.4.0",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "scikit-learn": "1.10.0",
+    "mne": "1.13.2"
+  },
+  "seeds": [
+    13,
+    29,
+    47
+  ],
+  "interpretation": "Paired descriptive participant bootstrap. Source training sets overlap. Twenty nonpilot targets reported separately."
+}

@@ -1,0 +1,122 @@
+name: BUSH-MEG ATCNet controls
+
+on:
+    push:
+        branches: [experiment/bushmeg-atcnet-controls]
+        paths:
+            - .github/workflows/bushmeg-atcnet-controls.yml
+            - experiments/bushmeg_atcnet_controls.py
+            - experiments/bushmeg_linear_controls.py
+            - experiments/bushmeg_controls_report.py
+
+permissions:
+    contents: read
+
+concurrency:
+    group: bushmeg-atcnet-controls
+    cancel-in-progress: false
+
+jobs:
+    controls:
+        runs-on: [self-hosted, Linux, X64, nvidia-smi, data-katja-button-press-v1]
+        timeout-minutes: 1800
+        env:
+            OMP_NUM_THREADS: "8"
+            MKL_NUM_THREADS: "8"
+            OPENBLAS_NUM_THREADS: "8"
+            PYTHONUNBUFFERED: "1"
+            PIP_DISABLE_PIP_VERSION_CHECK: "1"
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-python@v7
+              with:
+                  python-version: "3.12"
+            - name: Prepare temporary storage and reproduce the software environment
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  umask 077
+                  tmp=$(mktemp -d "$RUNNER_TEMP/bush-controls.XXXXXXXX")
+                  echo "PILOT_TMP=$tmp" >> "$GITHUB_ENV"
+                  python -m venv "$tmp/env"
+                  echo "$tmp/env/bin" >> "$GITHUB_PATH"
+                  "$tmp/env/bin/python" -m pip install -q --upgrade pip
+                  "$tmp/env/bin/python" -m pip install -q torch==2.8.0 torchaudio==2.8.0 braindecode==2.1.0 skorch==1.4.0 numpy==2.5.5 scipy==1.18.1 scikit-learn==1.10.0 mne==1.13.2 pytest .
+                  "$tmp/env/bin/python" -m pip check
+                  nvidia-smi --query-gpu=name,driver_version,memory.free --format=csv
+                  free -h
+                  "$tmp/env/bin/python" - <<'PY'
+                  import torch
+                  from importlib.metadata import version
+                  expected = {"torch":"2.8.0","torchaudio":"2.8.0","braindecode":"2.1.0","skorch":"1.4.0","numpy":"2.5.5","scipy":"1.18.1","scikit-learn":"1.10.0","mne":"1.13.2"}
+                  assert all(version(name) == value for name, value in expected.items())
+                  assert torch.cuda.is_available()
+                  print("Pinned package versions verified")
+                  PY
+            - name: Check tuning independence, split disjointness and checkpoint equivalence
+              run: python -m pytest -q experiments/test_bushmeg_atcnet_controls.py experiments/test_bushmeg_linear_controls.py experiments/test_bushmeg_controls_report.py
+            - name: Verify frozen scores and prepare matched controls
+              run: python experiments/bushmeg_atcnet_controls.py prepare
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg-atcnet-prepare-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: Tune DCT logistic with channel scaling
+              run: python experiments/bushmeg_atcnet_controls.py linear-dct
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg-atcnet-linear-dct-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: Evaluate ATCNet at 20, 40 and 80 epochs
+              run: python experiments/bushmeg_atcnet_controls.py budget
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg-atcnet-budget-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: Tune the original whitened DCT baseline
+              run: python experiments/bushmeg_atcnet_controls.py linear-dct-white
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg-atcnet-linear-dct-white-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: Test ATCNet with acquisition-block label permutations
+              run: python experiments/bushmeg_atcnet_controls.py shuffle
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg-atcnet-shuffle-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: Test ATCNet on matched prestimulus samples
+              run: python experiments/bushmeg_atcnet_controls.py prestim
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg-atcnet-prestim-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: Tune raw-window logistic with the neural channel scaler
+              run: python experiments/bushmeg_atcnet_controls.py linear-raw
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg-atcnet-linear-raw-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: Validate the complete comparison and report
+              run: python experiments/bushmeg_atcnet_controls.py finish
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg-atcnet-finish-${{ github.run_attempt }}
+                  path: ${{ env.PILOT_TMP }}/public/
+                  if-no-files-found: error
+            - name: Remove local trial data and isolated environment
+              if: always()
+              shell: bash
+              run: |
+                  if [[ "${PILOT_TMP:-}" == "$RUNNER_TEMP"/bush-controls.???????? ]]; then
+                      rm -rf -- "$PILOT_TMP"
+                  fi
