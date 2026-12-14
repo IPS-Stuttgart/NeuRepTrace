@@ -98,13 +98,16 @@ individual scores stay on the analysis host. The private cache is keyed by
 input values, fitting code, pinned software versions and the fixed design.
 Documentation or report-only commits do not invalidate fit checkpoints.
 
-The workflow selects a writable temporary root with at least 32 GiB free,
-using the runner temporary directory or the existing data disk at
-`/mnt/lexar4tb`. After installing the environment it checks for at least
-24 GiB available memory and 20 GiB temporary disk before loading recordings.
-The first launch passed all 71 tests but stopped at this gate because the
-runner temporary filesystem had only 7.7 GiB free. The storage fallback
-retains both limits and creates a private directory with a per-run cleanup marker. It uses one raw-logistic worker, at most two
+The workflow separates the software environment from temporary arrays. It keeps
+executable packages on the runner filesystem and selects array storage from that
+filesystem, the existing data disk, or `/dev/shm`. The latter stores only arrays,
+never executable packages. Preparation still requires 24 GiB available memory
+and 20 GiB array-filesystem space. A shared environment/array filesystem must
+have 32 GiB free before installation; a separate environment needs 6 GiB.
+Each private temporary directory carries a per-run cleanup marker. The first
+launch passed all 71 tests, and startup checks exposed insufficient space on the runner's
+filesystem. Storage selection addresses that limit without changing fits or
+relaxing the array-space and memory requirements. It uses one raw-logistic worker, at most two
 DCT workers and at most two GPUs with sufficient free memory. Worker process
 groups are stopped when the parent is interrupted. Independent phases continue
 after a failed fit, but the final gate requires all 851 records.

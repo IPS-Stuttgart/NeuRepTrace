@@ -39,33 +39,44 @@ jobs:
               run: |
                   set -euo pipefail
                   umask 077
-                  tmp=$(python - <<'PY_STORAGE'
-                  import json, os, shutil, tempfile
+                  env_tmp=$(python - <<'PY_STORAGE'
+                  import json, os, shutil, sys, tempfile
                   from pathlib import Path
-                  for root in (Path(os.environ["RUNNER_TEMP"]), Path("/mnt/lexar4tb")):
-                      if not root.is_dir() or not os.access(root, os.W_OK | os.X_OK):
+                  environment_root = Path(os.environ["RUNNER_TEMP"])
+                  if shutil.disk_usage(environment_root).free < 6 * 1024**3:
+                      raise RuntimeError("Software environment needs at least 6 GiB free")
+                  data_root = None
+                  for candidate in (environment_root, Path("/mnt/lexar4tb"), Path("/mnt/lexar4tb/datasets"), Path("/dev/shm")):
+                      if not candidate.is_dir():
                           continue
-                      if shutil.disk_usage(root).free < 32 * 1024**3:
-                          continue
-                      path = Path(tempfile.mkdtemp(prefix="bush-expanded.", dir=root))
-                      marker = {"run": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"]}
+                      writable = os.access(candidate, os.W_OK | os.X_OK)
+                      free = shutil.disk_usage(candidate).free
+                      shared_disk = candidate.stat().st_dev == environment_root.stat().st_dev
+                      required = (32 if shared_disk else 20) * 1024**3
+                      print(f"Array storage candidate {candidate}: writable={writable}, free={free / 1024**3:.1f} GiB", file=sys.stderr)
+                      if writable and free >= required:
+                          data_root = candidate
+                          break
+                  if data_root is None:
+                      raise RuntimeError("No writable filesystem satisfies the temporary-array space requirement")
+                  environment = Path(tempfile.mkdtemp(prefix="bush-expanded-env.", dir=environment_root))
+                  data = Path(tempfile.mkdtemp(prefix="bush-expanded.", dir=data_root))
+                  marker = {"run": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"]}
+                  for path in (environment, data):
                       (path / "created-by-workflow.json").write_text(json.dumps(marker))
-                      print(path)
-                      break
-                  else:
-                      raise RuntimeError("No writable scratch root has 32 GiB available for the environment and arrays")
+                  with open(os.environ["GITHUB_ENV"], "a") as stream:
+                      stream.write(f"PILOT_TMP={data}\nPILOT_STORAGE_ROOT={data_root}\nBUSH_ENV_TMP={environment}\nBUSH_ENV_STORAGE_ROOT={environment_root}\n")
+                  print(environment)
                   PY_STORAGE
                   )
-                  echo "PILOT_STORAGE_ROOT=$(dirname "$tmp")" >> "$GITHUB_ENV"
-                  echo "PILOT_TMP=$tmp" >> "$GITHUB_ENV"
-                  python -m venv "$tmp/env"
-                  echo "$tmp/env/bin" >> "$GITHUB_PATH"
-                  "$tmp/env/bin/python" -m pip install -q --upgrade pip
-                  "$tmp/env/bin/python" -m pip install -q torch==2.8.0 torchaudio==2.8.0 braindecode==2.1.0 skorch==1.4.0 numpy==2.5.5 scipy==1.18.1 scikit-learn==1.10.0 mne==1.13.2 pytest .
-                  "$tmp/env/bin/python" -m pip check
+                  python -m venv "$env_tmp/env"
+                  echo "$env_tmp/env/bin" >> "$GITHUB_PATH"
+                  "$env_tmp/env/bin/python" -m pip install -q --upgrade pip
+                  "$env_tmp/env/bin/python" -m pip install -q torch==2.8.0 torchaudio==2.8.0 braindecode==2.1.0 skorch==1.4.0 numpy==2.5.5 scipy==1.18.1 scikit-learn==1.10.0 mne==1.13.2 pytest .
+                  "$env_tmp/env/bin/python" -m pip check
                   nvidia-smi --query-gpu=name,driver_version,memory.free --format=csv
                   free -h
-                  "$tmp/env/bin/python" - <<'PY'
+                  "$env_tmp/env/bin/python" - <<'PY'
                   import torch
                   from importlib.metadata import version
                   expected = {"torch":"2.8.0","torchaudio":"2.8.0","braindecode":"2.1.0","skorch":"1.4.0","numpy":"2.5.5","scipy":"1.18.1","scikit-learn":"1.10.0","mne":"1.13.2"}
@@ -136,11 +147,13 @@ jobs:
                   python - <<'PY_CLEANUP'
                   import json, os, shutil
                   from pathlib import Path
-                  if os.getenv("PILOT_TMP") and os.getenv("PILOT_STORAGE_ROOT"):
-                      path, root = Path(os.environ["PILOT_TMP"]), Path(os.environ["PILOT_STORAGE_ROOT"])
-                      expected = {"run": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"]}
+                  expected = {"run": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"]}
+                  for variable, root_variable, prefix in (("PILOT_TMP", "PILOT_STORAGE_ROOT", "bush-expanded."), ("BUSH_ENV_TMP", "BUSH_ENV_STORAGE_ROOT", "bush-expanded-env.")):
+                      if not os.getenv(variable) or not os.getenv(root_variable):
+                          continue
+                      path, root = Path(os.environ[variable]), Path(os.environ[root_variable])
                       marker = path / "created-by-workflow.json"
                       if path.is_dir() and not path.is_symlink() and path.resolve().parent == root.resolve():
-                          if path.name.startswith("bush-expanded.") and marker.is_file() and json.loads(marker.read_text()) == expected:
+                          if path.name.startswith(prefix) and marker.is_file() and json.loads(marker.read_text()) == expected:
                               shutil.rmtree(path)
                   PY_CLEANUP
