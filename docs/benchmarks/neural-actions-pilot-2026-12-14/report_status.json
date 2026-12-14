@@ -1,0 +1,16 @@
+{
+  "status": "ok",
+  "data_kind": "real_private",
+  "expected_fits": 26,
+  "completed_fits": 26,
+  "reports": {
+    "evoked": "ok",
+    "spectral": "ok"
+  },
+  "public_export_status": "complete",
+  "stage_statuses": {
+    "verify": "ok",
+    "evoked": "ok",
+    "spectral": "ok"
+  }
+}

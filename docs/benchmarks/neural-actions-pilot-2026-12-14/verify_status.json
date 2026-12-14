@@ -1,0 +1,36 @@
+{
+  "status": "ok",
+  "data_kind": "real_private",
+  "cuda_available": true,
+  "device_name": "NVIDIA RTX 6000 Ada Generation",
+  "torch_cuda": "12.4",
+  "python": "3.12.13",
+  "packages": {
+    "torch": "2.6.0+cu124",
+    "torchaudio": "2.6.0+cu124",
+    "braindecode": "2.1.0",
+    "skorch": "1.4.0",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "scikit-learn": "1.10.0",
+    "mne": "1.13.2",
+    "pandas": "3.1.2"
+  },
+  "published_full_cohort_fingerprints_verified": true,
+  "files_verified": 23,
+  "participants_used_for_fits": 2,
+  "source_trials_used_for_fits": 0,
+  "expected_fits": 26,
+  "expected_neural_fits": 14,
+  "epochs": 5,
+  "model_seeds": [
+    13
+  ],
+  "protocol": "target_full",
+  "training_trials_per_participant": 576,
+  "test_trials_per_participant": 144,
+  "max_seconds_per_track": 1800,
+  "github_sha": "bcf8320036132447d559d63aa637b20b50433527",
+  "github_run_id": "49238571225",
+  "github_run_attempt": "1"
+}

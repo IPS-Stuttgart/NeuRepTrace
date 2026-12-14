@@ -6,12 +6,16 @@ BUSH-MEG held-out segments. It loads the original main-task FieldTrip arrays.
 It uses the original paper splitter and explicitly fits every preprocessing
 step on the permitted training rows.
 
-**Execution status:** the benchmark has been exercised on artificial FieldTrip
-recordings with an installed neural backend. Real-participant scores and GPU
-runtime remain pending access to the private main-task exports. The earlier
-6,972-pass test report establishes software tests, not participant accuracy.
-The [verification record](benchmarks/neural-benchmark-verification.json) records
-the checks executed for this addition. Synthetic scores are execution examples.
+**Execution status:** the [2026-12-14 GitHub Actions pilot](https://github.com/IPS-Stuttgart/NeuRepTrace/actions/runs/49238571225)
+completed all 26 real-data fits (14 neural) on an RTX 6000 Ada GPU, with 170
+passing regression tests and no failed or missing fits. It verified all 23
+input fingerprints and trained on two targets, using five epochs and one
+seed. [Paired participant results and execution receipts](benchmarks/neural-actions-pilot-2026-12-14/README.md)
+are preserved separately from the earlier
+[synthetic verification record](benchmarks/neural-benchmark-verification.json).
+The full 23-participant, longer-training, few-shot and source-transfer grids
+have not been executed by this matched benchmark. The earlier 6,972-pass test
+report establishes software tests, not participant accuracy.
 
 ## Frozen design
 
@@ -97,9 +101,10 @@ At a verified 600 Hz grid, the evoked union has 176 samples and the spectral
 crop has 1,200. The runner measures the actual grid; it does not assume 600 Hz,
 upsample, concatenate repetitions, stretch epochs or pad a missing interval.
 Spectral preparation fails if the original arrays do not cover the complete
-two-second interval or their sampling frequency is below 84 Hz. The available
-paper documentation describes two-second main epochs; their precise measured
-endpoints still need verification on the private files.
+two-second interval or their sampling frequency is below 84 Hz. The real pilot
+verified 1,200 samples at 600 Hz, from -0.5 through 1.498333 seconds, for both
+tested participants. Coverage for the other targets is checked when they are
+prepared; file-fingerprint verification alone is not a measured-window audit.
 
 FBCNet's factory uses nine adjacent 4 Hz FIR bands spanning 4–40 Hz, zero-phase
 filtering and four log-variance segments. Its lowest-band filter spans roughly

@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "data_kind": "real",
+  "source_access": "real_private",
+  "status": "complete",
+  "reports_requested": 2,
+  "reports_usable": 2,
+  "reports_unavailable": 0,
+  "reports": [
+    {
+      "report": 1,
+      "status": "usable_complete"
+    },
+    {
+      "report": 2,
+      "status": "usable_complete"
+    }
+  ],
+  "all_reports_structurally_usable": true,
+  "all_reported_fits_complete": true,
+  "participants_represented": 2,
+  "participant_model_rows": 26,
+  "complete_participant_model_rows": 26,
+  "incomplete_participant_model_rows": 0,
+  "paired_metric_rows": 330,
+  "contrast_metric_rows": 165,
+  "fit_cells_expected_in_usable_reports": 26,
+  "fit_cells_available_in_usable_reports": 26,
+  "fit_cells_ok_in_usable_reports": 26,
+  "fit_cells_absent_in_usable_reports": 0,
+  "fit_failure_records": 0,
+  "fit_status_counts": {
+    "error": 0,
+    "infeasible": 0,
+    "not_run": 0,
+    "missing": 0
+  },
+  "pair_exclusion_records": 0,
+  "participant_identifiers": "random_pseudonyms_shared_within_this_export",
+  "pseudonym_mapping_saved": false,
+  "trial_data_included": false,
+  "private_hashes_paths_and_errors_included": false,
+  "pairing_audit": "private_reporter_hash_checks_then_public_count_and_score_consistency_checks",
+  "real_participant_scores_available": true,
+  "artifacts": [
+    "failure_counts.csv",
+    "paired_contrasts.csv",
+    "paired_participants.csv",
+    "participant_metrics.csv",
+    "public_manifest.json",
+    "report.md"
+  ]
+}

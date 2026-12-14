@@ -1,0 +1,152 @@
+{
+  "run_id": 49238571225,
+  "run_url": "https://github.com/IPS-Stuttgart/NeuRepTrace/actions/runs/49238571225",
+  "execution_commit": "bcf8320036132447d559d63aa637b20b50433527",
+  "run_attempt": 1,
+  "artifact_id": 16728378854,
+  "artifact_sha256": "ab03b961a7ecf911f28b54d57233e14035fb860a76abb8e2c4d41c9d60c93473",
+  "artifact_bytes_verified": true,
+  "cpu_tests": {
+    "passed": 170,
+    "failed": 0,
+    "skipped": 0,
+    "seconds": 16.87
+  },
+  "jobs": [
+    {
+      "job_id": 151479296456,
+      "name": "Verify benchmark and private-output boundary",
+      "conclusion": "success",
+      "started_at_utc": "2026-12-14T07:49:58Z",
+      "completed_at_utc": "2026-12-14T07:51:22Z",
+      "wall_seconds": 84,
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success",
+          "wall_seconds": 0
+        },
+        {
+          "name": "Run actions/checkout@v7",
+          "conclusion": "success",
+          "wall_seconds": 2
+        },
+        {
+          "name": "Run actions/setup-python@v7",
+          "conclusion": "success",
+          "wall_seconds": 5
+        },
+        {
+          "name": "Install pinned CPU backend",
+          "conclusion": "success",
+          "wall_seconds": 51
+        },
+        {
+          "name": "Check models, access, pairing, bounded pilot and safe exports",
+          "conclusion": "success",
+          "wall_seconds": 18
+        },
+        {
+          "name": "Post Run actions/setup-python@v7",
+          "conclusion": "success",
+          "wall_seconds": 4
+        },
+        {
+          "name": "Post Run actions/checkout@v7",
+          "conclusion": "success",
+          "wall_seconds": 0
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success",
+          "wall_seconds": 0
+        }
+      ]
+    },
+    {
+      "job_id": 151479992196,
+      "name": "Real private-data pilot, 26 planned fits",
+      "conclusion": "success",
+      "started_at_utc": "2026-12-14T07:51:24Z",
+      "completed_at_utc": "2026-12-14T08:02:32Z",
+      "wall_seconds": 668,
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success",
+          "wall_seconds": 3
+        },
+        {
+          "name": "Run actions/checkout@v7",
+          "conclusion": "success",
+          "wall_seconds": 1
+        },
+        {
+          "name": "Run actions/setup-python@v7",
+          "conclusion": "success",
+          "wall_seconds": 0
+        },
+        {
+          "name": "Create isolated private workspace",
+          "conclusion": "success",
+          "wall_seconds": 2
+        },
+        {
+          "name": "Install pinned CUDA backend",
+          "conclusion": "success",
+          "wall_seconds": 301
+        },
+        {
+          "name": "Select GPU with most currently free memory",
+          "conclusion": "success",
+          "wall_seconds": 0
+        },
+        {
+          "name": "Verify CUDA and published private-data fingerprints",
+          "conclusion": "success",
+          "wall_seconds": 25
+        },
+        {
+          "name": "Execute matched early-window models and classical baselines",
+          "conclusion": "success",
+          "wall_seconds": 103
+        },
+        {
+          "name": "Check measured two-second coverage and execute spectral models",
+          "conclusion": "success",
+          "wall_seconds": 223
+        },
+        {
+          "name": "Build paired participant summaries and explicit completion receipt",
+          "conclusion": "success",
+          "wall_seconds": 2
+        },
+        {
+          "name": "Retain allowlisted summaries only",
+          "conclusion": "success",
+          "wall_seconds": 2
+        },
+        {
+          "name": "Remove this job's private temporary files",
+          "conclusion": "success",
+          "wall_seconds": 1
+        },
+        {
+          "name": "Post Run actions/setup-python@v7",
+          "conclusion": "success",
+          "wall_seconds": 0
+        },
+        {
+          "name": "Post Run actions/checkout@v7",
+          "conclusion": "success",
+          "wall_seconds": 0
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success",
+          "wall_seconds": 0
+        }
+      ]
+    }
+  ]
+}
