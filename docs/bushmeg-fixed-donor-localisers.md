@@ -7,10 +7,10 @@ from **the performance gap relative to a full target localiser**. A transfer gai
 alone does not establish that the full localiser can be replaced.
 
 The executable specification is
-[`fixed_donor_localisers.json`](../configs/bush_meg/fixed_donor_localisers.json).
-The runner is [`bushmeg_localiser_run.py`](../experiments/bushmeg_localiser_run.py);
+[`fixed_donor_localisers.json`](https://github.com/IPS-Stuttgart/NeuRepTrace/blob/bea4f99c2ca5f0e582e7f69f4bfb784d316e2fde/configs/bush_meg/fixed_donor_localisers.json).
+The runner is [`bushmeg_localiser_run.py`](https://github.com/IPS-Stuttgart/NeuRepTrace/blob/bea4f99c2ca5f0e582e7f69f4bfb784d316e2fde/experiments/bushmeg_localiser_run.py);
 the cohort and trial-selection logic are in
-[`bushmeg_localiser_design.py`](../experiments/bushmeg_localiser_design.py).
+[`bushmeg_localiser_design.py`](https://github.com/IPS-Stuttgart/NeuRepTrace/blob/bea4f99c2ca5f0e582e7f69f4bfb784d316e2fde/experiments/bushmeg_localiser_design.py).
 No numerical result is implied by these instructions.
 
 ## Frozen design
@@ -75,7 +75,7 @@ isolate architecture effects.
 ## Run on the private data host
 
 Use the pinned environment in
-[`bushmeg-fixed-donor-localisers.yml`](../.github/workflows/bushmeg-fixed-donor-localisers.yml).
+[`bushmeg-fixed-donor-localisers.yml`](https://github.com/IPS-Stuttgart/NeuRepTrace/blob/bea4f99c2ca5f0e582e7f69f4bfb784d316e2fde/.github/workflows/bushmeg-fixed-donor-localisers.yml).
 It checks the installed packages, CUDA and CuPy before execution. The workflow
 shares the existing neural-control concurrency group without cancelling running
 work. CPU execution is available with `--device cpu`; production neural fits are
@@ -127,7 +127,7 @@ model weights as public artifacts.
 ## Provenance checks
 
 The optional registries and their field definitions are documented alongside
-the [header-only templates](../configs/bush_meg/localiser_provenance/README.md).
+the [header-only templates](https://github.com/IPS-Stuttgart/NeuRepTrace/blob/bea4f99c2ca5f0e582e7f69f4bfb784d316e2fde/configs/bush_meg/localiser_provenance/README.md).
 Copy those templates to private storage before entering actual records.
 
 The photograph audit expects 23×16 person/code cells and rejects missing,

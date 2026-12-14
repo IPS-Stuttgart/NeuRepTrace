@@ -1,10 +1,10 @@
 name: BUSH-MEG fixed-donor localisers
 on:
     workflow_dispatch:
+    # Analysis changes trigger the expensive study; workflow-only edits use manual dispatch.
     push:
         branches: [experiment/bushmeg-fixed-donor-localisers]
         paths:
-            - .github/workflows/bushmeg-fixed-donor-localisers.yml
             - experiments/bushmeg_localiser_*.py
             - experiments/test_bushmeg_localiser_*.py
             - configs/bush_meg/fixed_donor_localisers.json
@@ -16,7 +16,8 @@ concurrency:
     cancel-in-progress: false
 jobs:
     fixed-donor-study:
-        runs-on: [self-hosted, Linux, X64, nvidia-smi, data-katja-button-press-v1]
+        runs-on:
+            [self-hosted, Linux, X64, nvidia-smi, data-katja-button-press-v1]
         timeout-minutes: 1800
         env:
             OMP_NUM_THREADS: "8"
