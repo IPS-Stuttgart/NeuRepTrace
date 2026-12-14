@@ -36,6 +36,15 @@ other 20. The final model refits all 22 sources. P4 uses the first non-test
 segment for inner validation and refits the four non-test segments.
 The held-out target segment is never used to select C.
 
+Linear fits use L-BFGS with tolerance 1e-6 and an iteration limit of 20,000.
+An unconverged fit remains an error. The initial workflow
+[stopped at its 2,000-iteration limit](https://github.com/IPS-Stuttgart/NeuRepTrace/actions/runs/49209767919)
+before completing a control across all participants. The recovery raises only
+that numerical limit. It preserves the objective, grid, tolerance and splits,
+and uses a new private cache while leaving the first cache intact.
+The whitened inputs retain the original float32 feature rounding, then are
+promoted to float64 for optimization, as the other linear inputs already are.
+
 All new neural fits use seed 13, batch size 64, AdamW, learning rate 0.001
 and weight decay 0.0001. The nuisance controls use 20 epochs. The budget
 comparison uses one training trajectory with all three checkpoints reported.
@@ -62,6 +71,10 @@ Only group summaries are uploaded. Signals, labels, splits and fitted models
 stay on the analysis host. Atomic local score checkpoints allow failed jobs to
 resume without repeating completed fits. The temporary input windows and
 environment are deleted at job completion.
+
+Independent phases continue after a failed fit and publish only complete
+23-participant comparisons. The final completeness check still fails unless
+all 345 planned scalar records are present.
 
 The code uses Braindecode and scikit-learn. The workflow pins the same package
 versions used in the preceding experiment. Experiments and reports remain on

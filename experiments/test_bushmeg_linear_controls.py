@@ -1,10 +1,12 @@
 """Training-only selection and representation checks for the linear controls."""
 
 from types import SimpleNamespace
+import warnings
 
 import numpy as np
 import pytest
 from scipy.fft import dct
+from sklearn.exceptions import ConvergenceWarning
 from sklearn.preprocessing import StandardScaler
 
 import bushmeg_linear_controls as control
@@ -46,6 +48,10 @@ def test_dct_white_matches_paper_transform():
     expected = subject.transform(whitener, train)
     rms = np.linalg.norm(expected.astype(np.float64).ravel()) / np.sqrt(expected.size)
     actual, evaluation = control._feature_pair(signals, coefficients, dc_scale, train, test, "dct-white", baselines)
+    assert actual.dtype == evaluation.dtype == np.float64
+    rounded = expected.copy()
+    rounded /= rms
+    np.testing.assert_array_equal(actual, rounded.astype(np.float64))
     np.testing.assert_allclose(actual, expected / rms, atol=1e-7)
     np.testing.assert_allclose(evaluation, subject.transform(whitener, test) / rms, atol=1e-7)
 
@@ -93,6 +99,7 @@ def test_sample_weights_and_final_optimizer_settings(monkeypatch):
 
         def fit(self, x, y, sample_weight):
             self.classes_, inverse = np.unique(y, return_inverse=True)
+            self.n_iter_ = np.array([3])
             seen["class_mass"] = np.bincount(inverse, weights=sample_weight)
             return self
 
@@ -101,7 +108,33 @@ def test_sample_weights_and_final_optimizer_settings(monkeypatch):
     labels = np.r_[classes, [0, 0, 2]]
     control._fit_model(np.ones((len(labels), 2)), labels, classes, 0.01)
     np.testing.assert_allclose(seen.pop("class_mass"), np.full(16, 8))
-    assert seen == {"C": 0.01, "solver": "lbfgs", "tol": 1e-6, "max_iter": 2000, "warm_start": True}
+    assert seen == {"C": 0.01, "solver": "lbfgs", "tol": 1e-6, "max_iter": 20_000, "warm_start": True}
+
+
+def test_unconverged_fit_remains_an_error(monkeypatch):
+    class Unconverged:
+        def __init__(self, **options):
+            pass
+
+        def fit(self, x, y, sample_weight):
+            warnings.warn("Iteration limit reached", ConvergenceWarning)
+
+    monkeypatch.setattr(control, "LogisticRegression", Unconverged)
+    with pytest.raises(ConvergenceWarning, match="Iteration limit reached"):
+        control._fit_model(np.ones((16, 2)), np.arange(16), np.arange(16), 0.01)
+
+
+def test_real_linear_fit_produces_finite_held_out_scores():
+    signals, coefficients, dc_scale, baselines = _data()
+    result = control.linear_control(
+        signals, coefficients, dc_scale, np.tile(np.arange(16), 3), None,
+        np.arange(32), np.arange(16), np.arange(16, 32), np.arange(32, 48),
+        "dct-white", baseline_means=baselines,
+    )
+    assert 0 <= result["hits"] <= 16
+    assert result["selected_C"] in control.C_GRID
+    assert np.isfinite(result["log_loss"]) and np.isfinite(result["selection_loss"])
+    assert 0 < result["n_iter"] < 20_000
 
 
 @pytest.mark.parametrize("field,rows", [("test_rows", np.arange(20, 36)), ("inner_validation_rows", np.arange(8, 24)), ("inner_train_rows", np.arange(16, 48))])

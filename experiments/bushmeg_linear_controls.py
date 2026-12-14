@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import time
 import warnings
 
 import numpy as np
@@ -80,7 +81,8 @@ def _feature_pair(signals, dct_features, dc_scale, training, evaluation, represe
         train /= scale
         test = _white_features(dct_features, dc_scale, evaluation, whitener)
         test /= scale
-        return train, test
+        # Preserve the paper's float32 feature rounding, then optimize in float64.
+        return train.astype(np.float64), test.astype(np.float64)
     scaler = _fit_scaler(signals, training)
     return (
         _channel_features(signals, dct_features, dc_scale, training, representation, scaler),
@@ -93,13 +95,16 @@ def _fit_model(features, labels, classes, penalty, model=None):
     if not np.array_equal(observed, classes):
         raise ValueError("Every training split must contain the same classes")
     if model is None:
-        model = LogisticRegression(C=penalty, solver="lbfgs", tol=1e-6, max_iter=2000, warm_start=True)
+        model = LogisticRegression(C=penalty, solver="lbfgs", tol=1e-6, max_iter=20_000, warm_start=True)
     else:
         model.set_params(C=penalty)
     weights = 128.0 / (len(classes) * counts[inverse])
+    started = time.monotonic()
+    print(f"Fitting linear model with shape {features.shape}, C={penalty}, dtype={features.dtype}", flush=True)
     with warnings.catch_warnings():
         warnings.simplefilter("error", ConvergenceWarning)
         model.fit(features, labels, sample_weight=weights)
+    print(f"Converged linear model in {int(np.max(model.n_iter_))} iterations, {time.monotonic() - started:.1f} seconds", flush=True)
     if not np.array_equal(model.classes_, classes):
         raise ValueError("Unexpected fitted class order")
     return model

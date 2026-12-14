@@ -65,6 +65,7 @@ jobs:
                   path: ${{ env.PILOT_TMP }}/public/
                   if-no-files-found: error
             - name: Tune DCT logistic with channel scaling
+              continue-on-error: true
               run: python experiments/bushmeg_atcnet_controls.py linear-dct
             - uses: actions/upload-artifact@v7
               with:
@@ -72,6 +73,7 @@ jobs:
                   path: ${{ env.PILOT_TMP }}/public/
                   if-no-files-found: error
             - name: Evaluate ATCNet at 20, 40 and 80 epochs
+              continue-on-error: true
               run: python experiments/bushmeg_atcnet_controls.py budget
             - uses: actions/upload-artifact@v7
               with:
@@ -79,6 +81,7 @@ jobs:
                   path: ${{ env.PILOT_TMP }}/public/
                   if-no-files-found: error
             - name: Tune the original whitened DCT baseline
+              continue-on-error: true
               run: python experiments/bushmeg_atcnet_controls.py linear-dct-white
             - uses: actions/upload-artifact@v7
               with:
@@ -86,6 +89,7 @@ jobs:
                   path: ${{ env.PILOT_TMP }}/public/
                   if-no-files-found: error
             - name: Test ATCNet with acquisition-block label permutations
+              continue-on-error: true
               run: python experiments/bushmeg_atcnet_controls.py shuffle
             - uses: actions/upload-artifact@v7
               with:
@@ -93,6 +97,7 @@ jobs:
                   path: ${{ env.PILOT_TMP }}/public/
                   if-no-files-found: error
             - name: Test ATCNet on matched prestimulus samples
+              continue-on-error: true
               run: python experiments/bushmeg_atcnet_controls.py prestim
             - uses: actions/upload-artifact@v7
               with:
@@ -100,6 +105,7 @@ jobs:
                   path: ${{ env.PILOT_TMP }}/public/
                   if-no-files-found: error
             - name: Tune raw-window logistic with the neural channel scaler
+              continue-on-error: true
               run: python experiments/bushmeg_atcnet_controls.py linear-raw
             - uses: actions/upload-artifact@v7
               with:

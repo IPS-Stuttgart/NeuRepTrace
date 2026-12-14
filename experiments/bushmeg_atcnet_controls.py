@@ -289,7 +289,10 @@ if __name__ == "__main__":
     elif stage == "finish":
         publish(temp, True)
     elif stage in PHASES:
-        run_phase(temp, stage)
-        publish(temp)
+        try:
+            run_phase(temp, stage)
+        finally:
+            # Keep complete independent comparisons available after a failed fit.
+            publish(temp)
     else:
         raise ValueError("Unknown stage")
