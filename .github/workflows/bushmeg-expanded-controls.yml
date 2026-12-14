@@ -39,7 +39,24 @@ jobs:
               run: |
                   set -euo pipefail
                   umask 077
-                  tmp=$(mktemp -d "$RUNNER_TEMP/bush-expanded.XXXXXXXX")
+                  tmp=$(python - <<'PY_STORAGE'
+                  import json, os, shutil, tempfile
+                  from pathlib import Path
+                  for root in (Path(os.environ["RUNNER_TEMP"]), Path("/mnt/lexar4tb")):
+                      if not root.is_dir() or not os.access(root, os.W_OK | os.X_OK):
+                          continue
+                      if shutil.disk_usage(root).free < 32 * 1024**3:
+                          continue
+                      path = Path(tempfile.mkdtemp(prefix="bush-expanded.", dir=root))
+                      marker = {"run": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"]}
+                      (path / "created-by-workflow.json").write_text(json.dumps(marker))
+                      print(path)
+                      break
+                  else:
+                      raise RuntimeError("No writable scratch root has 32 GiB available for the environment and arrays")
+                  PY_STORAGE
+                  )
+                  echo "PILOT_STORAGE_ROOT=$(dirname "$tmp")" >> "$GITHUB_ENV"
                   echo "PILOT_TMP=$tmp" >> "$GITHUB_ENV"
                   python -m venv "$tmp/env"
                   echo "$tmp/env/bin" >> "$GITHUB_PATH"
@@ -116,6 +133,14 @@ jobs:
               if: always()
               shell: bash
               run: |
-                  if [[ "${PILOT_TMP:-}" == "$RUNNER_TEMP"/bush-expanded.???????? ]]; then
-                      rm -rf -- "$PILOT_TMP"
-                  fi
+                  python - <<'PY_CLEANUP'
+                  import json, os, shutil
+                  from pathlib import Path
+                  if os.getenv("PILOT_TMP") and os.getenv("PILOT_STORAGE_ROOT"):
+                      path, root = Path(os.environ["PILOT_TMP"]), Path(os.environ["PILOT_STORAGE_ROOT"])
+                      expected = {"run": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"]}
+                      marker = path / "created-by-workflow.json"
+                      if path.is_dir() and not path.is_symlink() and path.resolve().parent == root.resolve():
+                          if path.name.startswith("bush-expanded.") and marker.is_file() and json.loads(marker.read_text()) == expected:
+                              shutil.rmtree(path)
+                  PY_CLEANUP
