@@ -9,6 +9,7 @@ on:
             - experiments/bushmeg_expanded_linear.py
             - experiments/bushmeg_expanded_neural.py
             - experiments/bushmeg_expanded_report.py
+            - experiments/bushmeg_dct_recovery/sitecustomize.py
 
 permissions:
     contents: read
@@ -103,7 +104,11 @@ jobs:
                   if-no-files-found: error
             - name: Expand the channel-scaled DCT regularization search
               continue-on-error: true
-              run: python experiments/bushmeg_expanded_controls.py linear-dct
+              run: |
+                  set -euo pipefail
+                  export PYTHONPATH="$GITHUB_WORKSPACE/experiments/bushmeg_dct_recovery${PYTHONPATH:+:$PYTHONPATH}"
+                  python -c 'import sitecustomize; sitecustomize.self_test()'
+                  python experiments/bushmeg_expanded_controls.py linear-dct
             - uses: actions/upload-artifact@v7
               with:
                   name: bushmeg-expanded-linear-dct-${{ github.run_attempt }}
@@ -134,7 +139,29 @@ jobs:
                   path: ${{ env.PILOT_TMP }}/public/
                   if-no-files-found: error
             - name: Validate all 851 scalar scores and report
-              run: python experiments/bushmeg_expanded_controls.py finish
+              run: |
+                  python experiments/bushmeg_expanded_controls.py finish
+                  python - <<'PY'
+                  import hashlib, json, os
+                  from pathlib import Path
+                  path = Path(os.environ["PILOT_TMP"]) / "public/provenance.json"
+                  data = json.loads(path.read_text())
+                  data["recovery"] = {
+                      "prior_run": 49298513708,
+                      "prior_commit": "ec3c5ee4ed43a8df4f8a6776e7893ae7198f0b4c",
+                      "prior_completed_records": 821,
+                      "prior_artifact_id": 16821441429,
+                      "prior_artifact_sha256": "b60051595545ae84bd76464b2e58a690b32ccd255c7e9a9bd94a5ce95e6aa76d",
+                      "workflow_commit": os.environ["GITHUB_SHA"],
+                      "scope": "channel-scaled DCT, unfinished fits only",
+                      "retry_condition": "L-BFGS-B function-evaluation budget exhausted",
+                      "retry_maxfun": 100000,
+                      "maxiter": 20000,
+                      "gtol": 1e-6,
+                      "helper_sha256": hashlib.sha256(Path("experiments/bushmeg_dct_recovery/sitecustomize.py").read_bytes()).hexdigest(),
+                  }
+                  path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+                  PY
             - uses: actions/upload-artifact@v7
               with:
                   name: bushmeg-expanded-finish-${{ github.run_attempt }}

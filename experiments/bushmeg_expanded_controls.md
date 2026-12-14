@@ -120,3 +120,23 @@ the real-data workflow still requires the trusted host's private data cache.
 The prior single-permutation and prestimulus controls are diagnostic. No part
 of this follow-up establishes photograph identity across participants or changes
 the interpretation from exported stimulus-code decoding.
+
+## December 14 recovery (function-evaluation budget)
+
+Run 49298513708 completed 821/851 records and 34/37 blocks; all raw,
+whitened-DCT and neural blocks are complete. One channel-scaled DCT worker
+stopped after 14,578 iterations because SciPy's L-BFGS-B function/gradient
+evaluation limit was exhausted (not the 20,000-iteration cap). The final
+completeness check correctly failed, with 30 channel-scaled DCT scores missing.
+
+The recovery workflow retains the existing private cache and all converged
+candidate/outer checkpoints. Only the channel-scaled DCT step and its workers
+load a scoped retry helper: if the original fit returns the exact evaluation
+budget stop, restart from its original initialization with maxfun=100,000.
+The objective, fresh initialization, 20,000-iteration cap, tolerance 1e-6,
+other solver options, warning-as-error handling, grids, inputs and splits are
+unchanged. Successful original fits are returned unmodified. Other optimizer
+failures are not intercepted. The fitting-code fingerprint is deliberately
+unchanged because completed checkpoints are from identical successful fits;
+the recovery helper and workflow commit are separately recorded in the final
+public provenance. Resource gates and final completeness checks are unchanged.
