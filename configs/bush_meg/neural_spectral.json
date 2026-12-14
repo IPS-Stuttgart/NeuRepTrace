@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "data_kind": "real",
+  "track": "spectral",
+  "participants": [1, 2, 3, 4, 6, 8, 9, 10, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27],
+  "targets": [1, 2, 3, 4, 6, 8, 9, 10, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27],
+  "models": ["raw_logistic", "bandpower_logistic", "bandpower_lda", "shallownet", "fbcnet"],
+  "protocols": ["target_k", "target_full"],
+  "budgets": [8, 16],
+  "calibration_seeds": [0, 1, 2, 3, 4],
+  "model_seeds": [13, 29, 47],
+  "segments": "original",
+  "training": {
+    "epochs": 30,
+    "batch_size": 4,
+    "learning_rate": 0.001,
+    "device": "cuda",
+    "deterministic": true,
+    "threads": 1
+  }
+}

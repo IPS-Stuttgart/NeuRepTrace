@@ -25,6 +25,7 @@ nav:
     - Evidence Statistics: evidence-statistics.md
     - Permutation Refits: evidence-refits.md
     - Neural Epoch Decoders: neural-decoders.md
+    - Matched BUSH-MEG Neural Benchmark: bushmeg-neural-benchmark.md
     - Signal Processing and Augmentation: signal-pipeline.md
     - Pretrained Encoders: brain-backbones.md
     - Training and Caching Probes: brain-probe.md

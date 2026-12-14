@@ -1,5 +1,10 @@
 # Neural epoch decoders
 
+For a reproducible comparison on the established BUSH-MEG held-out segments,
+use the [matched neural benchmark](bushmeg-neural-benchmark.md). It explicitly
+matches training access and temporal information, includes classical controls,
+and separates the early response from the two-second FBCNet comparison.
+
 Use `neureptrace neural-decode` to compare Braindecode models on the same
 held-out trials. The default comparison runs EEGNet, ShallowNet and BaseNet.
 Use `--models` to select conventional networks or foundation encoders. All models take arrays shaped

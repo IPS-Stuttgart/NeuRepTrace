@@ -1,0 +1,332 @@
+{
+  "date": "2026-12-14",
+  "scope": "Implementation and artificial execution verification only. No real BUSH-MEG recordings were available; no GPU experiment was executed.",
+  "real_fits_completed": 0,
+  "real_neural_fits_completed": 0,
+  "gpu_execution_verified": false,
+  "code": {
+    "commit": "b792d885f736705125ad857f976eb55e7bb1de33",
+    "modules_sha256": {
+      "bushmeg_neural_benchmark.py": "147291990fa23dc16644d43201cfc4e3ffc221599dfc01b01a48c4161da163df",
+      "bushmeg_neural_data.py": "b07efba792aa82d29f9e6e48e9230695bf76c263ab45fc9199d7f9401722efa2",
+      "bushmeg_neural_report.py": "241427713e46cd76f452445406d08da161b10a2c701b09408f23612a13b3ee7f",
+      "bushmeg_protocol_features.py": "f88f83350a8c2732c6b37a2bc535fec35f388cd99b30c72c027f3f6949903ec0",
+      "bushmeg_protocol_splits.py": "6e2c843a1a90392a1aff438f14784e3896426b60e1bfd0bb751cad399b4f84d0",
+      "bushmeg_protocol_controls.py": "a1c5eaab9a29e2c236a6ffddbcc803f01da356b73d7bfba20371b28f3666229b",
+      "bushmeg_source_loso.py": "4804ee078ede9bac84d2ced95f32fd714acd74f7254c1ca86bd6793d2b0e58b2",
+      "mne_time_decode.py": "d9928616259bb93df16f0bc332408bd7d85fd5779bb063f1856b05dbf8303685",
+      "decoding/brain_models.py": "09507e78396d7f9d9519543f9198d1b63b52d6f0942d0cda6ef71b28fb3bdb28",
+      "decoding/brain_decoder.py": "f467ae4650484672827f113ef1e0c385e44c3cca3e504bb79f1d67311b293361"
+    }
+  },
+  "environment": {
+    "python": "3.12.16",
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "packages": {
+      "neureptrace": "0.1.1",
+      "numpy": "2.5.5",
+      "scipy": "1.18.1",
+      "pandas": "3.1.2",
+      "scikit-learn": "1.10.0",
+      "mne": "1.13.2",
+      "torch": "2.6.0+cpu",
+      "torchaudio": "2.6.0+cpu",
+      "braindecode": "2.1.0",
+      "skorch": "1.4.0",
+      "einops": "0.8.2",
+      "h5py": "3.16.0"
+    },
+    "torch_cuda": null,
+    "cudnn": null,
+    "device": "cpu",
+    "device_name": "",
+    "deterministic_algorithms": true,
+    "cublas_workspace": ":4096:8",
+    "tf32": false,
+    "torch_threads": 1
+  },
+  "focused_tests": {
+    "tests": 127,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "elapsed_seconds": 11.036
+  },
+  "new_benchmark_test_count": 72,
+  "lint": "ruff check passed on all new Python modules, fixture generator and tests",
+  "configuration_checks": "All benchmark JSON and workflow YAML parsed successfully",
+  "published_evaluation_digest_reproduced": "9b60f44f0359fc82f710975997cf295c41f076a28ff4f2ca8e9ffbf8f288d54c",
+  "runs": [
+    {
+      "name": "synthetic_evoked",
+      "data_kind": "synthetic",
+      "counts": {
+        "ok": 32,
+        "error": 0,
+        "infeasible": 0,
+        "not_run": 0
+      },
+      "neural_fits": 20,
+      "elapsed_seconds_after_preparation": 3.155407662000016,
+      "configuration": {
+        "version": 1,
+        "data_kind": "synthetic",
+        "participants": [
+          1,
+          2,
+          3
+        ],
+        "targets": [
+          1,
+          2
+        ],
+        "budgets": [
+          2
+        ],
+        "calibration_seeds": [
+          0
+        ],
+        "model_seeds": [
+          13
+        ],
+        "segments": "original",
+        "training": {
+          "epochs": 1,
+          "batch_size": 8,
+          "learning_rate": 0.001,
+          "device": "cpu",
+          "deterministic": true,
+          "threads": 1
+        },
+        "track": "evoked",
+        "protocols": [
+          "target_k",
+          "target_full"
+        ],
+        "models": [
+          "raw_logistic",
+          "dct_logistic",
+          "dct_lda",
+          "eegnet",
+          "eegnex",
+          "eegtcnet",
+          "ctnet",
+          "atcnet"
+        ]
+      },
+      "actual_inputs": {
+        "1": {
+          "n_trials": 60,
+          "n_chans": 8,
+          "n_times": 176,
+          "sfreq": 599.9999999999961,
+          "time_start": 0.03833333333333333,
+          "time_stop": 0.33,
+          "temporal_sha256": "d9582e375b22afd1abf53d2c9604757ef93153281d3c8c45fdded30dcd6e3f5c"
+        },
+        "2": {
+          "n_trials": 60,
+          "n_chans": 8,
+          "n_times": 176,
+          "sfreq": 599.9999999999961,
+          "time_start": 0.03833333333333333,
+          "time_stop": 0.33,
+          "temporal_sha256": "d9582e375b22afd1abf53d2c9604757ef93153281d3c8c45fdded30dcd6e3f5c"
+        }
+      },
+      "run_sha256": "717f3b1ed2ccd158e44f0df8b2928b7878a52c42e1298ae775e7601ddfc7fb07",
+      "cell_metrics_sha256": "7788fb81221d47214efdae84da2f4eca5f7c076feff6036bb769b1c36bfc881a"
+    },
+    {
+      "name": "synthetic_spectral",
+      "data_kind": "synthetic",
+      "counts": {
+        "ok": 10,
+        "error": 0,
+        "infeasible": 0,
+        "not_run": 0
+      },
+      "neural_fits": 4,
+      "elapsed_seconds_after_preparation": 2.9130969880000066,
+      "configuration": {
+        "version": 1,
+        "data_kind": "synthetic",
+        "participants": [
+          1,
+          2,
+          3
+        ],
+        "targets": [
+          1,
+          2
+        ],
+        "budgets": [
+          2
+        ],
+        "calibration_seeds": [
+          0
+        ],
+        "model_seeds": [
+          13
+        ],
+        "segments": "original",
+        "training": {
+          "epochs": 1,
+          "batch_size": 8,
+          "learning_rate": 0.001,
+          "device": "cpu",
+          "deterministic": true,
+          "threads": 1
+        },
+        "track": "spectral",
+        "protocols": [
+          "target_full"
+        ],
+        "models": [
+          "raw_logistic",
+          "bandpower_logistic",
+          "bandpower_lda",
+          "shallownet",
+          "fbcnet"
+        ]
+      },
+      "actual_inputs": {
+        "1": {
+          "n_trials": 60,
+          "n_chans": 8,
+          "n_times": 1200,
+          "sfreq": 599.9999999999961,
+          "time_start": -0.5,
+          "time_stop": 1.4983333333333333,
+          "temporal_sha256": "3ec07da1ab0d0533390259cf06843e400af8074393df7d7d5dad4603fa11de1d"
+        },
+        "2": {
+          "n_trials": 60,
+          "n_chans": 8,
+          "n_times": 1200,
+          "sfreq": 599.9999999999961,
+          "time_start": -0.5,
+          "time_stop": 1.4983333333333333,
+          "temporal_sha256": "3ec07da1ab0d0533390259cf06843e400af8074393df7d7d5dad4603fa11de1d"
+        }
+      },
+      "run_sha256": "3accfba45815dd2445bc7ee811318bc85f4818bfff2bed8385f7530ec49c6c39",
+      "cell_metrics_sha256": "8d0a371482707ae3db9fd8b05ad904e01f22c1978734196447db4186faae70fb"
+    },
+    {
+      "name": "synthetic_source",
+      "data_kind": "synthetic",
+      "counts": {
+        "ok": 12,
+        "error": 0,
+        "infeasible": 0,
+        "not_run": 0
+      },
+      "neural_fits": 4,
+      "elapsed_seconds_after_preparation": 2.059847510000054,
+      "configuration": {
+        "version": 1,
+        "data_kind": "synthetic",
+        "participants": [
+          1,
+          2,
+          3
+        ],
+        "targets": [
+          1,
+          2
+        ],
+        "budgets": [
+          2
+        ],
+        "calibration_seeds": [
+          0
+        ],
+        "model_seeds": [
+          13
+        ],
+        "segments": "original",
+        "training": {
+          "epochs": 1,
+          "batch_size": 8,
+          "learning_rate": 0.001,
+          "device": "cpu",
+          "deterministic": true,
+          "threads": 1
+        },
+        "track": "evoked",
+        "protocols": [
+          "source_only",
+          "pooled_k"
+        ],
+        "models": [
+          "raw_logistic",
+          "dct_logistic",
+          "eegtcnet"
+        ]
+      },
+      "actual_inputs": {
+        "1": {
+          "n_trials": 60,
+          "n_chans": 8,
+          "n_times": 176,
+          "sfreq": 599.9999999999961,
+          "time_start": 0.03833333333333333,
+          "time_stop": 0.33,
+          "temporal_sha256": "d9582e375b22afd1abf53d2c9604757ef93153281d3c8c45fdded30dcd6e3f5c"
+        },
+        "2": {
+          "n_trials": 60,
+          "n_chans": 8,
+          "n_times": 176,
+          "sfreq": 599.9999999999961,
+          "time_start": 0.03833333333333333,
+          "time_stop": 0.33,
+          "temporal_sha256": "d9582e375b22afd1abf53d2c9604757ef93153281d3c8c45fdded30dcd6e3f5c"
+        },
+        "3": {
+          "n_trials": 60,
+          "n_chans": 8,
+          "n_times": 176,
+          "sfreq": 599.9999999999961,
+          "time_start": 0.03833333333333333,
+          "time_stop": 0.33,
+          "temporal_sha256": "d9582e375b22afd1abf53d2c9604757ef93153281d3c8c45fdded30dcd6e3f5c"
+        }
+      },
+      "run_sha256": "8cd2f71820b06a80ff6b9fdb896d9283f7f6c25dcab8f5bb9093cd2bd601d315",
+      "cell_metrics_sha256": "6678eca5210d98a932514cb57be8f799fc7c339fe8dbf5b1cd20589d61396dcc"
+    }
+  ],
+  "paired_report": {
+    "participant_bootstrap_resamples": 10000,
+    "seed": 20261210,
+    "pairing_failures": 0,
+    "metric_contrasts": 310,
+    "exports": {
+      "neural-benchmark-synthetic-participant-metrics.csv": {
+        "rows": 54,
+        "sha256": "c3cf7517fca8ecd3d740b2fcf7bca8ec8b58ba7b1a37ffffb4527d1c775bc7d4"
+      },
+      "neural-benchmark-synthetic-paired-participants.csv": {
+        "rows": 620,
+        "sha256": "da687fd5269a5a58f09d2987d4ca442e4bcfd9a1afcfec4e1bec0801b0a100d3"
+      },
+      "neural-benchmark-synthetic-paired-contrasts.csv": {
+        "rows": 310,
+        "sha256": "8124630eb490f225790f9040cb740710439442c457ef8887b9288c8084c9b138"
+      }
+    }
+  },
+  "pending": [
+    "Read and verify private Part{participant}Data.mat files and optional private original inventory/manifests",
+    "Validate actual two-second epoch endpoints on real arrays",
+    "Execute the predeclared GPU pilots and record real runtime/memory",
+    "Compute real paired participant-level scores across the planned cohort"
+  ],
+  "limitations": [
+    "Synthetic signals have 8 channels and 4 classes; these timing measurements do not estimate 273-channel/16-code MEG training cost",
+    "GitHub workflow is provided but has not been executed in this session",
+    "Cross-participant photograph identity and acquisition-run certification remain unresolved in the paper record"
+  ]
+}

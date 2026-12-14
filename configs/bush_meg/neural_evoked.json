@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "data_kind": "real",
+  "track": "evoked",
+  "participants": [1, 2, 3, 4, 6, 8, 9, 10, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27],
+  "targets": [1, 2, 3, 4, 6, 8, 9, 10, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27],
+  "models": ["raw_logistic", "dct_logistic", "dct_lda", "eegnet", "shallownet", "basenet", "eegnex", "eegtcnet", "ctnet", "atcnet"],
+  "protocols": ["target_k", "target_full", "source_only"],
+  "budgets": [8, 16],
+  "calibration_seeds": [0, 1, 2, 3, 4],
+  "model_seeds": [13, 29, 47],
+  "segments": "original",
+  "training": {
+    "epochs": 30,
+    "batch_size": 16,
+    "learning_rate": 0.001,
+    "device": "cuda",
+    "deterministic": true,
+    "threads": 1
+  }
+}

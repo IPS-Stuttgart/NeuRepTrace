@@ -18,6 +18,7 @@ htmlcov/
 # Virtual environments and local configuration
 .env
 .venv/
+.venv-neural-benchmark/
 venv/
 env/
 ENV/
