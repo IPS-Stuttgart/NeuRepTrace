@@ -1,0 +1,70 @@
+{
+  "code_commit": "0fec476ab3a3c807d059c41c8a83e4636bd52967",
+  "code_sha256": "79c2eca73e202172f7bb5f7c3bca5fb1cd866e157c3e9d439ca8deab57ac80a2",
+  "completed_scalar_records": 851,
+  "data_sha256": "fe13468acf92dc233d19b689cde6d6b27e60af485a9d0f02a3feb98126604710",
+  "final": true,
+  "recovery": {
+    "gtol": 1e-06,
+    "helper_sha256": "60720cdfeeaa68fd966eb8d74841e10a35d020daf434e458a4b2d47fcafdcfaa",
+    "maxiter": 20000,
+    "prior_artifact_id": 16821441429,
+    "prior_artifact_sha256": "b60051595545ae84bd76464b2e58a690b32ccd255c7e9a9bd94a5ce95e6aa76d",
+    "prior_commit": "ec3c5ee4ed43a8df4f8a6776e7893ae7198f0b4c",
+    "prior_completed_records": 821,
+    "prior_run": 49298513708,
+    "retry_condition": "L-BFGS-B function-evaluation budget exhausted",
+    "retry_maxfun": 100000,
+    "scope": "channel-scaled DCT, unfinished fits only",
+    "workflow_commit": "0fec476ab3a3c807d059c41c8a83e4636bd52967"
+  },
+  "spec": {
+    "alternate_segment": "first chronological segment outside the frozen test",
+    "alternate_training_order_seed": 20261214,
+    "epoch_candidates": [
+      20,
+      40,
+      80
+    ],
+    "expected_records": 851,
+    "linear_initialization": "fresh for every candidate and outer refit",
+    "n_participants": 23,
+    "schema": 1,
+    "seeds": [
+      13,
+      29,
+      47
+    ],
+    "selection": "inner validation log loss; smallest C or epoch breaks ties",
+    "source_C_grid": [
+      1e-05,
+      0.0001,
+      0.001,
+      0.01,
+      0.1,
+      1.0
+    ],
+    "target_C_grid": [
+      1e-05,
+      0.0001,
+      0.001,
+      0.01,
+      0.1,
+      1.0,
+      10.0,
+      100.0
+    ]
+  },
+  "versions": {
+    "braindecode": "2.1.0",
+    "mne": "1.13.2",
+    "numpy": "2.5.5",
+    "scikit-learn": "1.10.0",
+    "scipy": "1.18.1",
+    "skorch": "1.4.0",
+    "torch": "2.8.0",
+    "torchaudio": "2.8.0"
+  },
+  "workflow_attempt": "1",
+  "workflow_run": "49421455004"
+}
