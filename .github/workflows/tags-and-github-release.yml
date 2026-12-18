@@ -14,7 +14,7 @@ on: # yamllint disable-line rule:truthy
                 type: boolean
                 default: true
             release_notes_mode:
-                description: "How to generate release notes for manual runs"
+                description: "Use versioned notes with GitHub as fallback, or generate Copilot notes"
                 required: true
                 type: choice
                 default: github
@@ -259,7 +259,7 @@ jobs:
                   NOTES: ${{ steps.ai_notes.outputs.release-notes }}
               run: printf '%s\n' "$NOTES" > RELEASE_NOTES.md
 
-            - name: Generate GitHub release notes
+            - name: Use versioned notes or generate GitHub release notes
               if: ${{ env.RELEASE_NOTES_MODE == 'github' && steps.prev_tag.outputs.tag != '' }}
               shell: bash
               env:
@@ -274,6 +274,14 @@ jobs:
                   import os
                   import pathlib
                   import urllib.request
+
+                  notes_path = pathlib.Path(".github/release-notes") / (os.environ["VERSION"] + ".md")
+                  if notes_path.is_file():
+                      text = notes_path.read_text(encoding="utf-8").strip()
+                      if not text:
+                          raise SystemExit(f"Empty release notes in {notes_path}")
+                      pathlib.Path("RELEASE_NOTES.md").write_text(text + "\n", encoding="utf-8")
+                      raise SystemExit(0)
 
                   payload = {
                       "tag_name": os.environ["VERSION"],
