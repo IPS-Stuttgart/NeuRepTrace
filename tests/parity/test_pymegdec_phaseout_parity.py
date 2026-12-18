@@ -10,8 +10,7 @@ import mne
 import numpy as np
 import pandas as pd
 import pytest
-
-pytestmark = pytest.mark.parity
+from scipy.io import loadmat, savemat
 
 
 def _env_path(*names: str) -> Path | None:
@@ -94,7 +93,7 @@ def _data_array(epochs: mne.BaseEpochs) -> np.ndarray:
         return epochs.get_data()
 
 
-def _assert_basic_epochs_invariants(epochs: mne.BaseEpochs, metadata: pd.DataFrame) -> None:
+def _assert_basic_epochs_invariants(path: Path, epochs: mne.BaseEpochs, metadata: pd.DataFrame) -> None:
     data = _data_array(epochs)
     assert data.ndim == 3
     assert data.shape[0] == len(epochs)
@@ -109,9 +108,16 @@ def _assert_basic_epochs_invariants(epochs: mne.BaseEpochs, metadata: pd.DataFra
     assert condition.notna().all()
     assert condition.nunique() >= 2
 
-    if "sample_start" in metadata.columns and "sample_stop" in metadata.columns:
-        assert (metadata["sample_stop"].to_numpy() >= metadata["sample_start"].to_numpy()).all()
-        assert np.all(np.diff(metadata["sample_start"].to_numpy()) >= 0)
+    # FieldTrip sample counters can restart between runs. Check each original
+    # interval and trial in file order, including both sides of any reset.
+    raw = loadmat(path, variable_names=["data"], struct_as_record=False)["data"].item()
+    bounds = metadata[["sample_start", "sample_stop"]].to_numpy()
+    assert np.all(bounds[:, 1] >= bounds[:, 0])
+    np.testing.assert_array_equal(bounds, raw.sampleinfo)
+    np.testing.assert_array_equal(metadata["trial"], np.arange(len(epochs)))
+    np.testing.assert_array_equal(condition, raw.trialinfo[:, 0] - 1)
+    for trial, original in zip(data, raw.trial.flat, strict=True):
+        np.testing.assert_array_equal(trial, original)
 
 
 def _assert_expected_shape(epochs: mne.BaseEpochs) -> None:
@@ -155,45 +161,61 @@ def _metadata_values(metadata: pd.DataFrame) -> Mapping[str, np.ndarray]:
     return values
 
 
-def test_fieldtrip_mat_loader_preserves_bush_trial_geometry_and_labels() -> None:
-    """Acceptance parity check for a PyMEGDec/Bush FieldTrip raw MAT file.
+def test_fieldtrip_preserves_trials_across_sample_clock_resets(tmp_path: Path) -> None:
+    path = tmp_path / "clock-resets.mat"
+    trials = np.empty((1, 4), dtype=object)
+    times = np.empty_like(trials)
+    for index in range(4):
+        trials[0, index] = np.full((2, 5), float(index))
+        times[0, index] = np.arange(5) / 100
+    raw = {
+        "trial": trials,
+        "time": times,
+        "label": np.array(["MEG001", "MEG002"], dtype=object),
+        "sampleinfo": np.array([[10, 14], [20, 24], [2, 6], [12, 16]]),
+        "trialinfo": np.array([[1], [2], [1], [2]]),
+    }
+    savemat(path, {"data": raw})
+    epochs, metadata, _ = _load_fieldtrip(path)
+    _assert_basic_epochs_invariants(path, epochs, metadata)
+    with pytest.raises(AssertionError):
+        _assert_basic_epochs_invariants(path, epochs, metadata.sort_values("sample_start"))
 
-    This is opt-in because the real ``Part*Data.mat`` files are private. It is
-    intended to be run before retiring PyMEGDec, for example:
 
-    ``NEUREPTRACE_PARITY_MAIN_MAT=D:/Uni-Data/Bush_MEG-Data/MEG-Data/Part10Data.mat``
-    """
-
+@pytest.fixture(scope="module")
+def main_recording():
     mat_path = _require_file(
         _env_path("NEUREPTRACE_PARITY_MAIN_MAT", "PYMEGDEC_PARITY_MAIN_MAT"),
         env_names="NEUREPTRACE_PARITY_MAIN_MAT or PYMEGDEC_PARITY_MAIN_MAT",
     )
 
     epochs, metadata, warning_record = _load_fieldtrip(mat_path)
+    _assert_basic_epochs_invariants(mat_path, epochs, metadata)
+    return epochs, metadata, warning_record
 
-    _assert_basic_epochs_invariants(epochs, metadata)
+
+@pytest.mark.parity
+def test_fieldtrip_mat_loader_preserves_bush_trial_geometry_and_labels(main_recording) -> None:
+    """Check trial order, bounds, signals and class labels against the original MAT file."""
+    epochs, metadata, warning_record = main_recording
     _assert_expected_shape(epochs)
     _assert_expected_class_balance(metadata)
     _assert_expected_trim_warnings(warning_record)
 
 
-def test_fieldtrip_main_and_cue_files_are_transfer_compatible() -> None:
+@pytest.mark.parity
+def test_fieldtrip_main_and_cue_files_are_transfer_compatible(main_recording) -> None:
     """Check that migrated main/cue inputs can feed a NeuRepTrace transfer workflow."""
 
-    main_path = _require_file(
-        _env_path("NEUREPTRACE_PARITY_MAIN_MAT", "PYMEGDEC_PARITY_MAIN_MAT"),
-        env_names="NEUREPTRACE_PARITY_MAIN_MAT or PYMEGDEC_PARITY_MAIN_MAT",
-    )
     cue_path = _require_file(
         _env_path("NEUREPTRACE_PARITY_CUE_MAT", "PYMEGDEC_PARITY_CUE_MAT"),
         env_names="NEUREPTRACE_PARITY_CUE_MAT or PYMEGDEC_PARITY_CUE_MAT",
     )
 
-    main_epochs, main_metadata, _ = _load_fieldtrip(main_path)
+    main_epochs, main_metadata, _ = main_recording
     cue_epochs, cue_metadata, _ = _load_fieldtrip(cue_path)
 
-    _assert_basic_epochs_invariants(main_epochs, main_metadata)
-    _assert_basic_epochs_invariants(cue_epochs, cue_metadata)
+    _assert_basic_epochs_invariants(cue_path, cue_epochs, cue_metadata)
 
     assert main_epochs.ch_names == cue_epochs.ch_names
     assert np.allclose(main_epochs.times, cue_epochs.times)
@@ -201,23 +223,20 @@ def test_fieldtrip_main_and_cue_files_are_transfer_compatible() -> None:
     assert set(main_metadata[_condition_column(main_metadata)]) == set(cue_metadata[_condition_column(cue_metadata)])
 
 
-def test_fieldtrip_mat_loader_matches_reference_mne_epochs_artifact() -> None:
+@pytest.mark.parity
+def test_fieldtrip_mat_loader_matches_reference_mne_epochs_artifact(main_recording) -> None:
     """Compare migrated FieldTrip loading against a pre-staged reference FIF artifact.
 
     Create the reference once with the legacy PyMEGDec/MNE staging path, then run
     this test with ``NEUREPTRACE_PARITY_REFERENCE_EPOCHS=/path/to/reference-epo.fif``.
     """
 
-    mat_path = _require_file(
-        _env_path("NEUREPTRACE_PARITY_MAIN_MAT", "PYMEGDEC_PARITY_MAIN_MAT"),
-        env_names="NEUREPTRACE_PARITY_MAIN_MAT or PYMEGDEC_PARITY_MAIN_MAT",
-    )
     reference_path = _require_file(
         _env_path("NEUREPTRACE_PARITY_REFERENCE_EPOCHS", "PYMEGDEC_PARITY_REFERENCE_EPOCHS"),
         env_names="NEUREPTRACE_PARITY_REFERENCE_EPOCHS or PYMEGDEC_PARITY_REFERENCE_EPOCHS",
     )
 
-    migrated_epochs, migrated_metadata, _ = _load_fieldtrip(mat_path)
+    migrated_epochs, migrated_metadata, _ = main_recording
     reference_epochs = mne.read_epochs(reference_path, preload=True, verbose="error")
     reference_metadata = reference_epochs.metadata
     if reference_metadata is None:

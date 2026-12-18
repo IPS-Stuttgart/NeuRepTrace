@@ -39,3 +39,7 @@ def test_release_consumes_the_tested_artifact_and_respects_dry_run():
     assert release.index(download) < release.index(tag) < release.index(publish)
     assert tag["if"] == publish["if"] == "${{ env.DRY_RUN != 'true' }}"
     assert not any("git push" in step.get("run", "") for step in checks)
+    (smoke,) = [step for step in checks if "neureptrace demo" in step.get("run", "")]
+    assert checks.index(smoke) < checks.index(upload)
+    assert "python -m pytest" in smoke["run"]
+    assert "entry.load()" in smoke["run"]

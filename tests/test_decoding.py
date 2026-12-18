@@ -113,6 +113,19 @@ def test_decoder_choices_expose_classifier_registry_entries():
     assert normalize_decoder_name("multiclass-svm-weighted") == "multiclass-svm-weighted"
 
 
+def test_registry_svm_exposes_only_its_available_response_methods():
+    from neureptrace.decoding import RegistryDecoder
+
+    features = np.random.default_rng(23).normal(size=(36, 5))
+    labels = np.tile([0, 1, 2], 12)
+    model = RegistryDecoder("multiclass-svm-weighted").fit(features, labels)
+    for estimator in (model, model.model_):
+        assert not hasattr(estimator, "predict_proba")
+        assert estimator.decision_function(features[:4]).shape == (4, 3)
+        rows = predict_emission_probabilities(estimator, features[:4])
+        np.testing.assert_allclose(rows.sum(axis=1), 1.0)
+
+
 def test_make_decoder_exposes_registry_decoders_as_probability_decoders():
     rng = np.random.default_rng(23)
     features = rng.normal(size=(36, 5))

@@ -165,7 +165,7 @@ jobs:
                   python -I - <<'PY'
                   import os
                   import sys
-                  from importlib.metadata import version
+                  from importlib.metadata import distribution, version
                   from pathlib import Path
 
                   import neureptrace
@@ -176,6 +176,9 @@ jobs:
                   installed = version(os.environ["PACKAGE_NAME"])
                   if installed != expected or neureptrace.__version__ != expected:
                       raise SystemExit(f"Expected {expected}, found metadata {installed}, module {neureptrace.__version__}")
+                  for entry in distribution(os.environ["PACKAGE_NAME"]).entry_points:
+                      if entry.group == "console_scripts" and not callable(entry.load()):
+                          raise SystemExit(f"Invalid entry point {entry.name}")
                   PY
                   test "$(neureptrace --version)" = "neureptrace $VERSION"
                   neureptrace doctor --skip-optional
@@ -183,6 +186,14 @@ jobs:
                   for file in report.md manifest.json endpoints.csv observations.csv; do
                     test -s "demo/$file"
                   done
+                  neureptrace evidence --observations demo/observations.csv --plot --output-dir replay
+                  test -s replay/report.md
+
+                  # Exercise the installed distribution with freshly resolved
+                  # dependencies as well as the separate lockfile CI matrix.
+                  python -m pip install pytest
+                  cd "$GITHUB_WORKSPACE"
+                  python -m pytest -q --tb=short
 
             - name: Save tested distributions for release
               if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true }}

@@ -145,3 +145,15 @@ def test_adaptive_calibration_rejects_invalid_cv_values(bad_cv) -> None:
 
     with pytest.raises(ValueError, match="Calibration cv must be an integer at least 2"):
         model.fit(features, labels)
+
+
+def test_adaptive_calibration_rejects_bad_probability_shape_instead_of_using_predictions():
+    class Malformed(SampleWeightRequiredClassifier):
+        def predict_proba(self, features):
+            return np.zeros(len(features))
+
+    features, labels, weights = _tiny_fallback_data()
+    model = AdaptiveCalibratedClassifierCV(Malformed()).fit(features, labels, sample_weight=weights)
+
+    with pytest.raises(ValueError, match="two-dimensional"):
+        model.predict_proba(features)
