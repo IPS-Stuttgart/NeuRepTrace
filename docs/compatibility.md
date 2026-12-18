@@ -70,7 +70,10 @@ bitwise agreement across different libraries, hardware or random seeds.
 - **Identifiers.** Treat participant, trial and class identifiers as text
   when reading observation files. `001`, `1` and `NA` name distinct values.
   Use an empty cell for missing identifiers. If an earlier export has
-  already merged IDs, regenerate it from the original metadata.
+  already merged IDs, regenerate it from the original metadata. The
+  same rules apply to custom label, group, run, trial and permutation
+  block columns. Use exact group names for `outer_test_groups`. A shorthand
+  that could select two different participants now raises an error.
 - **Custom refits.** Retain the same data preparation, task, feature and
   normalization settings on every draw. Refit learned transformations
   inside the allowed training fold. Their fitted hashes can change.

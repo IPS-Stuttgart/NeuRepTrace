@@ -397,13 +397,25 @@ def _mne_epoch_file_specs(config: Mapping[str, Any], *, base_dir: str | Path) ->
     return [(epochs_path, expand_path(metadata_csv, base_dir=base_dir, root=root) if metadata_csv else None)]
 
 
-def _load_single_mne_epochs_dataset(epochs_path: Path, metadata_csv: Path | None, *, name: str) -> EpochDataset:
+def _metadata_identifier_columns(config: Mapping[str, Any]) -> tuple[str, ...]:
+    """Collect configured ID columns before pandas can infer numeric or missing values."""
+    keys = ("label_column", "group_column", "subject_column", "run_column", "trial_id_column", "alignment_anchor_column")
+    sections = (config, *(config.get(name) for name in ("decoding", "workflow", "neural", "loso")))
+    return tuple(dict.fromkeys(
+        section[key] for section in sections if isinstance(section, Mapping)
+        for key in keys if isinstance(section.get(key), str) and section[key]
+    ))
+
+
+def _load_single_mne_epochs_dataset(
+    epochs_path: Path, metadata_csv: Path | None, *, name: str, identifier_columns: Sequence[str] = (),
+) -> EpochDataset:
     import mne
 
     epochs = mne.read_epochs(epochs_path, preload=True, verbose="error")
     metadata = epochs.metadata.copy() if epochs.metadata is not None else None
     if metadata_csv is not None:
-        metadata = read_metadata_csv(metadata_csv)
+        metadata = read_metadata_csv(metadata_csv, identifier_columns=identifier_columns)
     if metadata is None:
         metadata = pd.DataFrame(index=range(len(epochs)))
     if len(metadata) != len(epochs):
@@ -419,18 +431,27 @@ def _load_single_mne_epochs_dataset(epochs_path: Path, metadata_csv: Path | None
     )
 
 
-def _load_mne_epochs_dataset(config: Mapping[str, Any], *, base_dir: str | Path) -> EpochDataset:
+def _load_mne_epochs_dataset(
+    config: Mapping[str, Any], *, base_dir: str | Path, identifier_columns: Sequence[str] = (),
+) -> EpochDataset:
     dataset = _dataset_section(config)
     specs = _mne_epoch_file_specs(config, base_dir=base_dir)
+    identifiers = tuple(dict.fromkeys((*_metadata_identifier_columns(config), *identifier_columns)))
     loaded = [
-        _load_single_mne_epochs_dataset(path, metadata_path, name=path.stem)
+        _load_single_mne_epochs_dataset(path, metadata_path, name=path.stem, identifier_columns=identifiers)
         for path, metadata_path in specs
     ]
     if len(loaded) == 1:
         return loaded[0]
     name = str(dataset.get("name") or "mne_epochs")
     channel_policy = str(_validation_section(config).get("channel_policy", "exact"))
-    return EpochDataset.concatenate(loaded, name=name, channel_policy=channel_policy)
+    combined = EpochDataset.concatenate(loaded, name=name, channel_policy=channel_policy)
+    # One file may contain only integer IDs while another includes "001" or
+    # "NA". Keep the combined column usable by label encoders and splitters.
+    for column in identifiers:
+        if column in combined.metadata and pd.api.types.infer_dtype(combined.metadata[column]) == "mixed-integer":
+            combined.metadata[column] = combined.metadata[column].map(str, na_action="ignore")
+    return combined
 
 
 def _fieldtrip_file_specs(config: Mapping[str, Any], *, base_dir: str | Path) -> list[tuple[Path, dict[str, Any]]]:
@@ -527,6 +548,7 @@ def load_epoch_dataset_from_config(
     base_dir: str | Path | None = None,
     overrides: Sequence[str] | None = None,
     check_files: bool = False,
+    identifier_columns: Sequence[str] = (),
 ) -> EpochDataset:
     """Load a configured dataset into the neutral ``EpochDataset`` representation."""
 
@@ -544,7 +566,7 @@ def load_epoch_dataset_from_config(
     dataset_type = dataset["type"]
 
     if dataset_type == "mne_epochs":
-        return _load_mne_epochs_dataset(config, base_dir=effective_base_dir)
+        return _load_mne_epochs_dataset(config, base_dir=effective_base_dir, identifier_columns=identifier_columns)
 
     if dataset_type == "fieldtrip_mat":
         loader_config = {**dataset, "metadata": config.get("metadata", {}) or {}}

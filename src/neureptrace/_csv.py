@@ -16,7 +16,7 @@ _IDENTIFIERS = frozenset({
 
 
 def read_identifier_csv(
-    path: str | Path, *, identifier_columns: Sequence[str] = (), sep: str = ","
+    path: str | Path, *, identifier_columns: Sequence[str] = (), sep: str = ",", metadata: bool = False
 ) -> pd.DataFrame:
     """Keep identifier and class names as written. Empty cells remain missing.
 
@@ -25,8 +25,10 @@ def read_identifier_csv(
     """
     columns = pd.read_csv(path, nrows=0, sep=sep).columns
     names = _IDENTIFIERS.union([identifier_columns] if isinstance(identifier_columns, str) else identifier_columns)
-    # Alignment keys can include timestamps and numeric class indices.
-    names = names.difference({"time", "train_time", "test_time", "window_start", "window_stop", "true_label", "predicted_label", "seed"})
+    # Observation keys can include numeric timestamps and class indices.
+    # In raw metadata, users can instead declare those names as identifiers.
+    if not metadata:
+        names = names.difference({"time", "train_time", "test_time", "window_start", "window_stop", "true_label", "predicted_label", "seed"})
     identifiers = {
         column: str for column in columns
         if column in names or column.endswith("_id") or (column.startswith("class_") and column[6:].lstrip("+-").isdigit())
@@ -40,7 +42,7 @@ def read_identifier_csv(
 
 def read_metadata_csv(path: str | Path, *, identifier_columns: Sequence[str] = ()) -> pd.DataFrame:
     """Retain numeric metadata filters where an integer conversion round-trips exactly."""
-    frame = read_identifier_csv(path, identifier_columns=identifier_columns)
+    frame = read_identifier_csv(path, identifier_columns=identifier_columns, metadata=True)
     for name in frame.columns:
         if name not in _IDENTIFIERS and not name.endswith("_id") and name not in identifier_columns:
             continue

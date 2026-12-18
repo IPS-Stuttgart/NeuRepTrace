@@ -323,7 +323,8 @@ def validate_dataset_config(
     metadata_csv: Path | None = kwargs["metadata_csv"]
     metadata: pd.DataFrame | None = None
     if metadata_csv is not None and metadata_csv.exists():
-        metadata = read_metadata_csv(metadata_csv)
+        identifiers = tuple(kwargs[key] for key in ("label_column", "group_column", "alignment_anchor_column") if kwargs.get(key))
+        metadata = read_metadata_csv(metadata_csv, identifier_columns=identifiers)
     else:
         try:
             import mne

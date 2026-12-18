@@ -365,6 +365,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     args.group_column = args.group_column or decoding.get("group_column")
     if not args.label_column:
         parser.error("Supply --label-column or configure decoding.label_column.")
+    # The CSV loader needs the effective column names before type inference.
+    config["decoding"] = {**decoding, "label_column": args.label_column, "group_column": args.group_column}
+    neural = _section(config, "neural")
+    for key in ("run_column", "trial_id_column"):
+        if getattr(args, key) is not None:
+            neural[key] = getattr(args, key)
+    config["neural"] = neural
     dataset = load_epoch_dataset_from_config(config, base_dir=args.config.parent, check_files=True)
     options = _neural_options(config, args)
     summary, observations = evaluate_neural_decoders(dataset, trial_filter=decoding.get("trial_filter"), **options)

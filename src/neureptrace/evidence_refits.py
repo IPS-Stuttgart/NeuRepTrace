@@ -192,7 +192,11 @@ def neural_refits(
         raise ValueError("p3-target temperature calibration cannot guarantee a complete calibration run under permutation.")
     if run and run not in block_columns:
         block_columns = (*block_columns, run)
-    dataset = load_epoch_dataset_from_config(config, base_dir=path.parent, check_files=True)
+    # Block IDs may come from the command line, outside the dataset config.
+    # Collapsing them during CSV inference would change the permutation null.
+    dataset = load_epoch_dataset_from_config(
+        config, base_dir=path.parent, check_files=True, identifier_columns=block_columns,
+    )
     model_seed = options.pop("seed", 13)
     labels = dict(
         label_column=decoding.get("label_column"),

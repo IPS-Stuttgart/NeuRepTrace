@@ -9,8 +9,7 @@ from typing import Any
 import pandas as pd
 
 from neureptrace._benchmark_resume import BenchmarkResume, epoch_files
-from neureptrace._csv import read_identifier_csv
-from neureptrace.metadata import prepare_binary_metadata
+from neureptrace.metadata import _read_manifest_csv, prepare_binary_metadata
 from neureptrace.mne_time_decode import (
     DEFAULT_BASELINE_WINDOW as DEFAULT_DECODE_BASELINE_WINDOW,
     EPOCH_NORMALIZATION_RUN_CHOICES,
@@ -220,7 +219,7 @@ def _output_stem(
 
 
 def _metadata_options(
-    row: pd.Series, manifest_dir: Path, out_dir: Path, subject: str, label_column: str
+    row: pd.Series, manifest_dir: Path, out_dir: Path, subject: str, label_column: str, group_column: str | None = None
 ) -> tuple[Path | None, dict[str, Any] | None]:
     events_csv = _resolve_path(_string_value(row, "events_csv"), manifest_dir)
     metadata_csv = _resolve_path(_string_value(row, "metadata_csv"), manifest_dir)
@@ -245,6 +244,7 @@ def _metadata_options(
         positive_pattern=positive_pattern,
         negative_pattern=_string_value(row, "negative_pattern"),
         label_column=label_column,
+        group_column=group_column,
         positive_label=_string_value(row, "positive_label", "positive") or "positive",
         negative_label=_string_value(row, "negative_label", "negative") or "negative",
         case_sensitive=_bool_value(row, "case_sensitive"),
@@ -345,7 +345,7 @@ def run_benchmark_manifest(
     resume: bool = False,
 ) -> BenchmarkRun:
     """Run a manifest-defined benchmark and optionally aggregate and plot results."""
-    manifest = read_identifier_csv(manifest_csv)
+    manifest = _read_manifest_csv(manifest_csv)
     if "subject" not in manifest.columns or "epochs" not in manifest.columns:
         raise ValueError("Manifest must contain 'subject' and 'epochs' columns.")
 
@@ -428,13 +428,14 @@ def run_benchmark_manifest(
         if observation_out_csv is None and observation_dir is not None:
             observation_out_csv = observation_dir / f"{output_stem}_observations.csv"
 
-        metadata_csv, prepare_options = _metadata_options(row, manifest_dir, out_dir, subject, label_column)
+        group_column = _string_value(row, "group_column", default_group_column)
+        metadata_csv, prepare_options = _metadata_options(row, manifest_dir, out_dir, subject, label_column, group_column)
         epochs = _required_path(row, "epochs", manifest_dir)
         decode_options: dict[str, Any] = dict(
             epochs_path=epochs,
             metadata_csv=metadata_csv,
             label_column=label_column,
-            group_column=_string_value(row, "group_column", default_group_column),
+            group_column=group_column,
             out_path=output_csv,
             picks=_string_value(row, "picks", default_picks) or default_picks,
             tmin=_float_value(row, "tmin", default_tmin),
