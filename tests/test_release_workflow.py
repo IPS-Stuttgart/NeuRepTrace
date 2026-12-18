@@ -1,7 +1,11 @@
 """Guard the boundary between testing a pull request and publishing a wheel."""
 
+import os
 from pathlib import Path
+import subprocess
+import sys
 
+import pytest
 import yaml
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "tags-and-github-release.yml"
@@ -43,3 +47,19 @@ def test_release_consumes_the_tested_artifact_and_respects_dry_run():
     assert checks.index(smoke) < checks.index(upload)
     assert "python -m pytest" in smoke["run"]
     assert "entry.load()" in smoke["run"]
+
+
+@pytest.mark.parametrize("path", sorted((WORKFLOW.parents[1] / "release-notes").glob("*.md")), ids=lambda path: path.stem)
+def test_release_uses_versioned_notes_before_requesting_generated_history(tmp_path, path):
+    version = path.stem
+    relative = path.relative_to(WORKFLOW.parents[2])
+    source = path.read_bytes()
+    (tmp_path / relative.parent).mkdir(parents=True)
+    (tmp_path / relative).write_bytes(source)
+    steps = _workflow()["jobs"]["release"]["steps"]
+    (step,) = [row for row in steps if "releases/generate-notes" in row.get("run", "")]
+    code = step["run"].split("python - <<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+    subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env={**os.environ, "VERSION": version}, check=True)
+    notes = (tmp_path / "RELEASE_NOTES.md").read_text(encoding="utf-8")
+    assert notes == source.decode("utf-8").replace("\r\n", "\n")
+    assert f"...{version}" in notes
