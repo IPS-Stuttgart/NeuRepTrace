@@ -320,21 +320,27 @@ def _filter_splits_for_outer_test_groups(
     if groups is None:
         raise ValueError("outer_test_groups requires group_column so held-out groups can be identified.")
 
-    requested_aliases = set().union(*(_group_aliases(group) for group in requested_groups))
     group_values = np.asarray(groups)
-    selected: list[tuple[int, tuple[np.ndarray, np.ndarray]]] = []
-    available_aliases: set[str] = set()
+    available = {str(group) for group in group_values}
+    targets: set[str] = set()
+    for requested in requested_groups:
+        # Exact IDs take precedence over shorthand such as 1 for sub-01.
+        if requested in available:
+            targets.add(requested)
+            continue
+        aliases = _group_aliases(requested)
+        matches = {group for group in available if aliases & _group_aliases(group)}
+        if len(matches) > 1:
+            raise ValueError(f"Ambiguous outer_test_groups alias {requested!r}. Use an exact group ID from {sorted(matches)}.")
+        if not matches:
+            raise ValueError(f"No outer CV split matched outer_test_groups={requested}. Available groups: {sorted(available)}.")
+        targets.update(matches)
+    selected = []
     for fold, (train_idx, test_idx) in splits:
-        test_group_values = np.unique(group_values[test_idx])
-        split_aliases = set().union(*(_group_aliases(group) for group in test_group_values))
-        available_aliases.update(split_aliases)
-        if requested_aliases & split_aliases:
+        if any(str(group) in targets for group in group_values[test_idx]):
             selected.append((fold, (train_idx, test_idx)))
-
     if not selected:
-        requested = ", ".join(sorted(requested_aliases))
-        available = ", ".join(sorted(available_aliases))
-        raise ValueError(f"No outer CV split matched outer_test_groups={requested}. Available groups: {available}.")
+        raise ValueError(f"No outer CV split matched outer_test_groups={requested_groups}.")
     return selected
 
 
@@ -377,6 +383,8 @@ def _load_epochs_and_metadata(
     fieldtrip_ch_type: str = "grad",
     fieldtrip_trim_overlong_labels: bool = True,
     label_column: str = "condition",
+    group_column: str | None = None,
+    alignment_anchor_column: str | None = None,
 ) -> tuple[mne.Epochs, pd.DataFrame]:
     input_format = normalize_input_format(input_format)
     if input_format == "mne-epochs":
@@ -394,7 +402,11 @@ def _load_epochs_and_metadata(
     else:
         raise ValueError(f"Unknown input_format '{input_format}'. Available formats: {', '.join(INPUT_FORMAT_CHOICES)}.")
     if metadata_csv is not None:
-        metadata = read_metadata_csv(metadata_csv)
+        identifiers = (
+            label_column, group_column, alignment_anchor_column,
+            *_STIMULUS_ID_ANCHOR_COLUMNS, *_EVENT_CODE_ANCHOR_COLUMNS, *_RUN_ANCHOR_COLUMNS,
+        )
+        metadata = read_metadata_csv(metadata_csv, identifier_columns=tuple(name for name in identifiers if name))
     if metadata is None:
         raise ValueError("No metadata found. Provide --metadata-csv or use epochs with metadata.")
     if len(metadata) != len(epochs):
@@ -2677,6 +2689,8 @@ def run_time_resolved_decode(
         metadata_csv,
         input_format=input_format,
         label_column=label_column,
+        group_column=group_column,
+        alignment_anchor_column=alignment_anchor_column,
         fieldtrip_root_path=fieldtrip_root_path,
         fieldtrip_label_base=fieldtrip_label_base,
         fieldtrip_trim_overlong_labels=fieldtrip_trim_overlong_labels,

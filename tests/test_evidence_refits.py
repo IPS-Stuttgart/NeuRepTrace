@@ -226,3 +226,22 @@ def test_run_grouped_refits(epochs, tmp_path, monkeypatch, protocol):
 def test_logistic_rejects_unsupported_augmentation(epochs):
     with pytest.raises(ValueError, match="logistic.*augmentation"):
         neural_decode.evaluate_neural_decoders(epochs, label_column="label", models=["logistic"], augmentation={"noise": 0.1})
+
+
+def test_neural_refits_preserve_custom_exchangeability_blocks(epochs, tmp_path):
+    import mne
+
+    info = mne.create_info(["A", "B"], 128, "eeg")
+    mne.EpochsArray(epochs.data, info, verbose=False).save(tmp_path / "tiny-epo.fif", verbose=False)
+    metadata = epochs.metadata.rename(columns={"run": "block"})
+    metadata["block"] = metadata["block"].map({1: "001", 2: "1", 3: "NA"})
+    metadata.to_csv(tmp_path / "meta.csv", index=False)
+    path = tmp_path / "tiny.json"
+    path.write_text(json.dumps({
+        "dataset": {"type": "mne_epochs", "epochs": "tiny-epo.fif", "metadata_csv": "meta.csv"},
+        "decoding": {"label_column": "label", "group_column": "participant"},
+        "neural": {"models": ["logistic"]},
+    }), encoding="utf-8")
+    _, draws, manifest = neural_refits(path, n_permutations=1, block_columns=["block"])
+    assert manifest["n_blocks"] == manifest["n_movable_blocks"] == 9
+    assert len(list(draws)) == 1

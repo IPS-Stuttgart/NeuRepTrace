@@ -133,7 +133,10 @@ def _encoded_labels(metadata: pd.DataFrame, *, label_column: str, encoder: Label
         unknown = sorted(set(map(str, kept_labels)) - set(map(str, encoder.classes_)))
         if unknown:
             raise ValueError(f"Validation labels contain classes that were not present in training: {unknown}.")
-        encoded = encoder.transform(kept_labels)
+        # A validation subset may round-trip as integers even when another
+        # training class (e.g. "001") requires a textual vocabulary.
+        vocabulary = {str(value): value for value in encoder.classes_}
+        encoded = encoder.transform([vocabulary[str(value)] for value in kept_labels])
     return keep, encoded, encoder
 
 
@@ -148,8 +151,8 @@ def _load_transfer_inputs(
     tmin: float | None,
     tmax: float | None,
 ) -> tuple[mne.Epochs, pd.DataFrame, np.ndarray, mne.Epochs, pd.DataFrame, np.ndarray, np.ndarray, LabelEncoder]:
-    train_epochs, train_metadata = _load_epochs_and_metadata(train_epochs_path, train_metadata_csv)
-    validation_epochs, validation_metadata = _load_epochs_and_metadata(validation_epochs_path, validation_metadata_csv)
+    train_epochs, train_metadata = _load_epochs_and_metadata(train_epochs_path, train_metadata_csv, label_column=label_column)
+    validation_epochs, validation_metadata = _load_epochs_and_metadata(validation_epochs_path, validation_metadata_csv, label_column=label_column)
 
     train_epochs = train_epochs.copy().pick(picks)
     validation_epochs = validation_epochs.copy().pick(picks)

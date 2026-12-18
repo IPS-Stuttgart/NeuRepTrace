@@ -684,6 +684,8 @@ def run_time_resolved_decode(
         metadata_csv,
         input_format=input_format,
         label_column=label_column,
+        group_column=group_column,
+        alignment_anchor_column=alignment_anchor_column,
         fieldtrip_root_path=fieldtrip_root_path,
         fieldtrip_label_base=fieldtrip_label_base,
         fieldtrip_trim_overlong_labels=fieldtrip_trim_overlong_labels,

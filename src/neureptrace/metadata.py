@@ -8,6 +8,24 @@ from typing import Pattern
 import numpy as np
 import pandas as pd
 
+from neureptrace._csv import read_identifier_csv, read_metadata_csv
+
+
+def _read_manifest_csv(path: Path) -> pd.DataFrame:
+    """Keep column names, match patterns and output labels literal in both manifest paths."""
+    return read_identifier_csv(
+        path,
+        identifier_columns=(
+            "source_column", "label_column", "group_column",
+            "positive_pattern", "negative_pattern", "positive_label", "negative_label",
+        ),
+    )
+
+
+def _read_manifest_metadata(path: Path, *, source_column: str | None, label_column: str | None, group_column: str | None) -> pd.DataFrame:
+    identifiers = tuple(name for name in (source_column, label_column, group_column) if name is not None)
+    return read_metadata_csv(path, identifier_columns=identifiers)
+
 
 def _non_empty_text(value: object, *, name: str) -> str:
     message = f"{name} must be a non-empty string."
@@ -107,6 +125,7 @@ def prepare_binary_metadata(
     positive_label: str = "positive",
     negative_label: str = "negative",
     case_sensitive: bool = False,
+    group_column: str | None = None,
 ) -> pd.DataFrame:
     """Load metadata, add a binary label, and write the result as CSV."""
     events_csv = Path(events_csv)
@@ -114,7 +133,9 @@ def prepare_binary_metadata(
     if events_csv.resolve(strict=False) == out_path.resolve(strict=False):
         raise ValueError("out_path must not overwrite events_csv.")
 
-    metadata = pd.read_csv(events_csv)
+    source_column = _non_empty_text(source_column, name="source_column")
+    label_column = _non_empty_text(label_column, name="label_column")
+    metadata = _read_manifest_metadata(events_csv, source_column=source_column, label_column=label_column, group_column=group_column)
     labeled = add_binary_label(
         metadata,
         source_column=source_column,
@@ -140,6 +161,7 @@ def main() -> None:
     parser.add_argument("--positive-pattern", required=True)
     parser.add_argument("--negative-pattern")
     parser.add_argument("--label-column", default="condition")
+    parser.add_argument("--group-column", help="Preserve group identifiers in the generated metadata.")
     parser.add_argument("--positive-label", default="positive")
     parser.add_argument("--negative-label", default="negative")
     parser.add_argument("--case-sensitive", action="store_true")
@@ -152,6 +174,7 @@ def main() -> None:
         positive_pattern=args.positive_pattern,
         negative_pattern=args.negative_pattern,
         label_column=args.label_column,
+        group_column=args.group_column,
         positive_label=args.positive_label,
         negative_label=args.negative_label,
         case_sensitive=args.case_sensitive,
