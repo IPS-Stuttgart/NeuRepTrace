@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from neureptrace import mne_time_decode, mne_time_decode_ensemble, mne_time_decode_foldlocal, time_transfer_decode
-from neureptrace._mne_time_decode_float_sequence_validation_patch import _normalize_bool, _normalize_temporal_train_window_value
+from neureptrace._time_options import _normalize_bool, _normalize_temporal_train_window_value
 
 
 @pytest.mark.parametrize(

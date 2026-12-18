@@ -677,6 +677,8 @@ def run_time_resolved_decode(
     into ``subject_z``, ``subject_baseline_z``, and ``subject_baseline_whiten``.
     """
 
+    label_shuffle_control = _base._normalize_bool(label_shuffle_control, name="label_shuffle_control")
+    normalized_temporal_train_window = _base._normalize_temporal_train_window(temporal_train_window)
     epochs, metadata = _base._load_epochs_and_metadata(
         epochs_path,
         metadata_csv,
@@ -714,7 +716,6 @@ def run_time_resolved_decode(
     tuning_scoring = normalize_tuning_scoring(tuning_scoring)
     tuning_c_grid_values = parse_c_grid(tuning_c_grid)
     normalized_decode_window = _base._normalize_decode_window(decode_window)
-    normalized_temporal_train_window = _base._normalize_temporal_train_window(temporal_train_window)
     temporal_train_mode_name = _base._normalize_temporal_train_mode(temporal_train_mode)
     class_prior_correction_name = _base.normalize_class_prior_correction(class_prior_correction)
     source_calibration_name = _base.normalize_source_calibration(source_calibration)

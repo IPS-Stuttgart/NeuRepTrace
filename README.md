@@ -22,7 +22,7 @@ environment. After downloading the wheel from
 the following commands in the directory containing the wheel.
 
 ```bash
-python -m pip install ./neureptrace-0.9.0-py3-none-any.whl
+python -m pip install ./neureptrace-1.0.0-py3-none-any.whl
 neureptrace doctor --skip-optional
 neureptrace demo --condition-on-hand --permutations 9
 ```

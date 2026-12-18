@@ -49,13 +49,15 @@ def write_manifest_from_dataset_config(
     """Write a CSV benchmark manifest from a dataset config and return it as a frame."""
 
     config_file = Path(config_path)
+    out_file = Path(out_path)
+    if config_file.expanduser().resolve() == out_file.expanduser().resolve():
+        raise ValueError("Dataset manifest output path must differ from the input config path.")
     frame = manifest_from_dataset_config(
         load_dataset_config(config_file),
         config_dir=config_file.parent,
         run_names=run_names,
         absolute_paths=absolute_paths,
     )
-    out_file = Path(out_path)
     out_file.parent.mkdir(parents=True, exist_ok=True)
     frame.to_csv(out_file, index=False)
     return frame

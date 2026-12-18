@@ -334,6 +334,7 @@ def run_time_transfer_decode(
     every validation trial/time window.
     """
 
+    normalized_temporal_train_window = _normalize_temporal_train_window(temporal_train_window)
     tmin = _normalize_optional_time_bound(tmin, name="tmin")
     tmax = _normalize_optional_time_bound(tmax, name="tmax")
     _check_time_bounds(tmin, tmax)
@@ -369,7 +370,6 @@ def run_time_transfer_decode(
         pca_components_value = None
     tuning_scoring = normalize_tuning_scoring(tuning_scoring)
     tuning_c_grid_values = parse_c_grid(tuning_c_grid)
-    normalized_temporal_train_window = _normalize_temporal_train_window(temporal_train_window)
 
     train_data = _apply_epoch_normalization(train_epochs.get_data(copy=False), train_epochs.times, normalization_name, baseline_window=baseline_window_value)
     validation_data = _apply_epoch_normalization(validation_epochs.get_data(copy=False), validation_epochs.times, normalization_name, baseline_window=baseline_window_value)

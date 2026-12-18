@@ -11,6 +11,8 @@ from typing import Any
 import numpy as np
 
 from neureptrace.dataset_config import (
+    _dataset_output_name,
+    _scalar_dataset_name,
     apply_overrides,
     effective_config,
     expand_path,
@@ -156,16 +158,13 @@ def _find_project_root(start: Path) -> Path:
 def _dataset_name(config: Mapping[str, Any]) -> str:
     """Return the configured dataset name, or an empty label when omitted."""
 
-    name = _section(config, "dataset").get("name")
-    if name is None:
-        return ""
-    return str(name)
+    return _scalar_dataset_name(_section(config, "dataset").get("name"))
 
 
 def _dataset_output_token(config: Mapping[str, Any]) -> str:
     """Return a filesystem-safe token for output templates using ``{dataset}``."""
 
-    return _dataset_name(config) or "dataset"
+    return _dataset_output_name(config) or "dataset"
 
 
 def _base_for_policy(config: Mapping[str, Any], *, config_dir: Path) -> Path:
@@ -185,11 +184,12 @@ def _base_for_policy(config: Mapping[str, Any], *, config_dir: Path) -> Path:
 def _output_base_dir(config: Mapping[str, Any], *, config_dir: Path) -> Path:
     outputs = _section(config, "outputs")
     policy_base = _base_for_policy(config, config_dir=config_dir)
+    name = _dataset_output_name(config)
+    base = policy_base if name else config_dir
     base_dir = outputs.get("base_dir") or outputs.get("dir")
     if base_dir in {None, ""}:
-        return policy_base
-    dataset_name = _dataset_output_token(config)
-    return expand_path(str(base_dir).format(dataset=dataset_name), base_dir=policy_base)
+        return base
+    return expand_path(str(base_dir).format(dataset=name or "dataset"), base_dir=base)
 
 
 def _resolve_output(

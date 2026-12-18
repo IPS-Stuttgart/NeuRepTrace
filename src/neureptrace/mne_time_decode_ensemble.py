@@ -6,7 +6,10 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
+
+from neureptrace._time_options import _normalize_bool, _normalize_temporal_train_window_value
 
 from neureptrace.decoding import DECODER_CLI_CHOICES, TUNING_SCORING_CHOICES, normalize_decoder_name, normalize_feature_preprocessor
 from neureptrace.mne_time_decode import (
@@ -83,6 +86,8 @@ def _parse_weights(weights: Sequence[float] | None, n_sources: int) -> tuple[flo
         if n_sources == len(DEFAULT_WEIGHTS):
             return tuple(float(weight) for weight in DEFAULT_WEIGHTS)
         return tuple(1.0 for _ in range(n_sources))
+    if any(isinstance(item, (bool, np.bool_)) for item in weights):
+        raise ValueError("logistic_svm_ensemble weights must be finite non-negative values with positive sum.")
     if len(weights) != n_sources:
         raise ValueError(f"logistic_svm_ensemble expects {n_sources} weights for {n_sources} source decoders.")
     parsed = tuple(float(weight) for weight in weights)
@@ -94,6 +99,8 @@ def _parse_weights(weights: Sequence[float] | None, n_sources: int) -> tuple[flo
 def _parse_source_temperatures(temperatures: Sequence[float] | None, n_sources: int) -> tuple[float, ...]:
     if temperatures is None:
         return tuple(1.0 for _ in range(n_sources))
+    if any(isinstance(item, (bool, np.bool_)) for item in temperatures):
+        raise ValueError("logistic_svm_ensemble source temperatures must be finite positive values.")
     if len(temperatures) != n_sources:
         raise ValueError(f"logistic_svm_ensemble expects {n_sources} temperatures for {n_sources} source decoders.")
     parsed = tuple(float(temperature) for temperature in temperatures)
@@ -110,6 +117,12 @@ def _parse_source_decoders(source_decoders: Sequence[str] | None) -> tuple[tuple
     if len(requests) < 2:
         raise ValueError("logistic_svm_ensemble expects at least two source decoders.")
     normalized = tuple(normalize_decoder_name(decoder) for decoder in requests)
+    duplicates = [name for name in dict.fromkeys(normalized) if normalized.count(name) > 1]
+    if duplicates:
+        raise ValueError(
+            "logistic_svm_ensemble source decoders must be unique after alias normalization; "
+            f"duplicates: {', '.join(duplicates)}."
+        )
     return requests, normalized
 
 
@@ -189,6 +202,17 @@ def run_time_resolved_decode(
     probabilities are aligned one-to-one, then combined by NeuRepTrace's
     baseline-debiased log-probability ensemble.
     """
+
+    label_shuffle_control = _normalize_bool(label_shuffle_control, name="label_shuffle_control")
+    pseudo_label_self_training = _normalize_bool(pseudo_label_self_training, name="pseudo_label_self_training")
+    ensemble_source_baseline_debiasing = _normalize_bool(
+        ensemble_source_baseline_debiasing, name="ensemble_source_baseline_debiasing"
+    )
+    temporal_train_window = _normalize_temporal_train_window_value(temporal_train_window)
+    if isinstance(source_time_selection_times, np.ndarray):
+        source_time_selection_times = tuple(source_time_selection_times.reshape(-1).tolist())
+    if isinstance(alignment_times, np.ndarray):
+        alignment_times = tuple(alignment_times.reshape(-1).tolist())
 
     if pseudo_label_self_training:
         raise ValueError("Fold-local decoding cannot use pseudo_label_self_training. Use mne-time-decode-base with a single decoder.")

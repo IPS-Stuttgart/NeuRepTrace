@@ -3,10 +3,9 @@
 
 from __future__ import annotations
 
-import importlib
 
 __all__ = ["__version__"]
-__version__ = "0.9.0"
+__version__ = "1.0.0"
 
 from . import (  # noqa: E402
     _adaptive_normalization_bool_config_patch,
@@ -41,11 +40,6 @@ from . import (  # noqa: E402
     _confusion_metadata_lookup_patch,
     _confusion_permutation_seed_patch,
     _correlation_prototype_sample_weight_patch,
-    _dataset_config_files_string_patch,
-    _dataset_config_participant_patch,
-    _dataset_name_config_patch,
-    _dataset_spec_numeric_validation_patch,
-    _dataset_spec_role_reference_patch,
     _domain_importance_bool_config_patch,
     _domain_importance_epsilon_patch,
     _emission_compare_empty_pairs_patch,
@@ -77,11 +71,6 @@ from . import (  # noqa: E402
     _mixstyle_boolean_config_patch,
     _mixstyle_composite_ids_patch,
     _mmd_source_weighting_gamma_patch,
-    _mne_alignment_calibration_anchor_patch,
-    _mne_pseudo_alignment_fallback_validity_patch,
-    _mne_source_time_selection_guard_patch,
-    _mne_time_decode_ensemble_param_validation_patch,
-    _mne_time_decode_float_sequence_validation_patch,
     _nll_eps_validation_patch,
     _onset_boolean_summary_patch,
     _openneuro_alignment_compare_missing_context_patch,
@@ -173,11 +162,6 @@ from . import (  # noqa: E402
 _adaptive_normalization_bool_config_patch.install()
 _adversarial_composite_labels_patch.install()
 _alignment_window_config_patch.install()
-_dataset_config_participant_patch.install()
-_dataset_config_files_string_patch.install()
-_dataset_name_config_patch.install()
-_dataset_spec_numeric_validation_patch.install()
-_dataset_spec_role_reference_patch.install()
 _metadata_column_validation_patch.install()
 _confusion_metadata_lookup_patch.install()
 _confusion_permutation_seed_patch.install()
@@ -249,11 +233,6 @@ _mekt_vector_validation_patch.install()
 _mmd_source_weighting_gamma_patch.install()
 _mixstyle_boolean_config_patch.install()
 _mixstyle_composite_ids_patch.install()
-_mne_alignment_calibration_anchor_patch.install()
-_mne_pseudo_alignment_fallback_validity_patch.install()
-_mne_source_time_selection_guard_patch.install()
-_mne_time_decode_ensemble_param_validation_patch.install()
-_mne_time_decode_float_sequence_validation_patch.install()
 _nll_eps_validation_patch.install()
 _calibration_bool_numeric_patch.install()
 _calibration_weight_fraction_patch.install()
