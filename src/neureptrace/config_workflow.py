@@ -12,14 +12,14 @@ import argparse
 import json
 import math
 from collections.abc import Mapping, Sequence
-from numbers import Integral
+from numbers import Real
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
 from neureptrace._csv import read_metadata_csv
-
+from neureptrace.dataset_config import _scalar_dataset_name
 from neureptrace.mne_time_decode import run_time_resolved_decode
 
 ConfigDict = dict[str, Any]
@@ -136,9 +136,8 @@ def _as_bool(value: Any, *, default: bool = False) -> bool:
         return default
     if isinstance(value, bool):
         return value
-    if isinstance(value, Integral):
-        if int(value) in {0, 1}:
-            return bool(value)
+    if isinstance(value, Real) and value in (0, 1):
+        return bool(value)
     if isinstance(value, str):
         normalized = value.strip().lower()
         if normalized in {"1", "true", "yes", "on"}:
@@ -202,7 +201,7 @@ def _decode_kwargs(config: Mapping[str, Any], *, config_path: Path) -> dict[str,
         "metadata_csv": metadata_csv,
         "label_column": str(label_column),
         "group_column": _first(config.get("group_column"), decoding.get("group_column")),
-        "dataset_name": _first(dataset.get("name"), config.get("dataset"), default=""),
+        "dataset_name": _scalar_dataset_name(dataset.get("name")),
         "out_path": out_path,
         "picks": _first(preprocessing.get("picks"), decoding.get("picks"), default="data"),
         "tmin": _first(preprocessing.get("tmin"), decoding.get("tmin")),

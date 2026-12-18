@@ -9,14 +9,14 @@ from pathlib import Path
 import mne
 import numpy as np
 import pandas as pd
-
-from neureptrace._csv import read_metadata_csv
 from mne.decoding import SlidingEstimator
 from sklearn.metrics import accuracy_score, balanced_accuracy_score, log_loss
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import LabelEncoder
 from sklearn.preprocessing import StandardScaler
 
+from neureptrace._csv import read_metadata_csv
+from neureptrace._time_options import _normalize_bool, _normalize_temporal_train_window_value, _parse_validated_float_sequence
 from neureptrace.decoding import (
     DECODER_CLI_CHOICES,
     EMISSION_MODE_CHOICES,
@@ -246,7 +246,7 @@ def normalize_source_time_selection(mode: str | None) -> str:
 
 
 def _normalize_pseudo_label_confidence_threshold(value: float | str) -> float:
-    if isinstance(value, (bool, np.bool_)):
+    if isinstance(value, (bool, np.bool_, np.ndarray)):
         raise ValueError("pseudo_label_confidence_threshold must be between 0 and 1.")
     threshold = float(value)
     if not np.isfinite(threshold) or not 0.0 <= threshold <= 1.0:
@@ -259,7 +259,7 @@ def _normalize_positive_int(value: int | str, *, name: str) -> int:
 
 
 def _normalize_integer(value: int | str, *, name: str, minimum: int | None = None) -> int:
-    if isinstance(value, (bool, np.bool_)):
+    if isinstance(value, (bool, np.bool_, np.ndarray)):
         raise ValueError(f"{name} must be an integer.")
     try:
         parsed_float = float(value)
@@ -274,7 +274,7 @@ def _normalize_integer(value: int | str, *, name: str, minimum: int | None = Non
 
 
 def _normalize_positive_float(value: float | str, *, name: str) -> float:
-    if isinstance(value, (bool, np.bool_)):
+    if isinstance(value, (bool, np.bool_, np.ndarray)):
         raise ValueError(f"{name} must be positive and finite.")
     parsed = float(value)
     if not np.isfinite(parsed) or parsed <= 0.0:
@@ -283,7 +283,7 @@ def _normalize_positive_float(value: float | str, *, name: str) -> float:
 
 
 def _normalize_nonnegative_float(value: float | str, *, name: str) -> float:
-    if isinstance(value, (bool, np.bool_)):
+    if isinstance(value, (bool, np.bool_, np.ndarray)):
         raise ValueError(f"{name} must be non-negative and finite.")
     parsed = float(value)
     if not np.isfinite(parsed) or parsed < 0.0:
@@ -292,7 +292,7 @@ def _normalize_nonnegative_float(value: float | str, *, name: str) -> float:
 
 
 def _normalize_unit_interval_float(value: float | str, *, name: str, include_one: bool = False) -> float:
-    if isinstance(value, (bool, np.bool_)):
+    if isinstance(value, (bool, np.bool_, np.ndarray)):
         bracket = "[0, 1]" if include_one else "[0, 1)"
         raise ValueError(f"{name} must be finite in {bracket}.")
     parsed = float(value)
@@ -303,22 +303,10 @@ def _normalize_unit_interval_float(value: float | str, *, name: str, include_one
     return parsed
 
 
-def _parse_float_sequence(value: object | Sequence[object] | None, *, default: Sequence[float]) -> tuple[float, ...]:
-    if value is None or value == "":
-        return tuple(float(item) for item in default)
-    if isinstance(value, str):
-        text = value.strip()
-        if text.startswith("[") and text.endswith("]"):
-            text = text[1:-1]
-        values = [part.strip() for chunk in text.split(",") for part in chunk.split() if part.strip()]
-    elif isinstance(value, Sequence) and not isinstance(value, bytes):
-        values = list(value)
-    else:
-        values = [value]
-    parsed = tuple(float(item) for item in values)
-    if not parsed:
-        raise ValueError("Expected at least one time value.")
-    return parsed
+def _parse_float_sequence(
+    value: object | Sequence[object] | None, *, default: Sequence[float], name: str = "decode_candidate_times"
+) -> tuple[float, ...]:
+    return _parse_validated_float_sequence(value, default, name=str(name).strip() or "decode_candidate_times")
 
 
 def _filter_splits_for_outer_test_groups(
@@ -590,8 +578,6 @@ def _alignment_value_vector(values: Sequence[object] | np.ndarray) -> np.ndarray
         return vector
     if array.ndim == 1:
         return array.reshape(-1)
-    if array.shape[1:] == (1,):
-        return array.reshape(array.shape[0])
     rows = array.reshape(array.shape[0], -1)
     vector = np.empty(rows.shape[0], dtype=object)
     for index, row in enumerate(rows):
@@ -633,7 +619,10 @@ def _alignment_target_calibration_split(
     target_values = _alignment_value_vector(anchor_source)[test_idx]
     per_anchor = int(alignment_config.target_calibration_per_anchor)
     calibration_mask = np.zeros(test_idx.shape[0], dtype=bool)
-    anchor_order = pd.Series(target_values).drop_duplicates().tolist()
+    anchor_order: list[object] = []
+    for value in target_values:
+        if not any(_alignment_values_equal(existing, value) for existing in anchor_order):
+            anchor_order.append(value)
     for anchor_position, anchor in enumerate(anchor_order):
         positions = np.flatnonzero(_alignment_value_mask(target_values, anchor))
         if positions.size <= per_anchor:
@@ -967,16 +956,9 @@ def _apply_epoch_normalization(
 
 
 def _normalize_temporal_train_window(
-    temporal_train_window: tuple[float, float] | list[float] | None,
-) -> TemporalTrainWindow | None:
-    if temporal_train_window is None:
-        return None
-    if len(temporal_train_window) != 2:
-        raise ValueError("temporal_train_window must contain exactly two times: start and stop.")
-    start, stop = map(float, temporal_train_window)
-    if stop < start:
-        raise ValueError("temporal_train_window stop must be greater than or equal to start.")
-    return start, stop
+    temporal_train_window: Sequence[float] | str | None,
+) -> tuple[float, float] | None:
+    return _normalize_temporal_train_window_value(temporal_train_window)
 
 
 def _normalize_temporal_train_mode(mode: str | None) -> str:
@@ -1920,8 +1902,10 @@ def _pseudo_label_target_alignment_fallback_result(
     """Retag source-only fallback folds as the requested category-2 protocol."""
 
     target_projection_fit = "source_group_projection_fallback"
-    metadata = {
-        **result.metadata,
+    # Fitting was attempted on the target. A fallback cannot be scored as
+    # a strictly source-only model, even if its final projection is shared.
+    protocol = {
+        "alignment_protocol": PSEUDO_LABEL_TARGET_CALIBRATED_ALIGNMENT,
         **alignment_config.static_metadata(),
         "alignment_target_projection": PSEUDO_LABEL_TARGET_CALIBRATED_ALIGNMENT,
         "alignment_target_projection_fit": target_projection_fit,
@@ -1932,20 +1916,15 @@ def _pseudo_label_target_alignment_fallback_result(
         "alignment_pseudo_label_target_calibrated": True,
         "alignment_pseudo_label_fallback": True,
         "alignment_pseudo_label_fallback_reason": stop_reason,
+        "alignment_valid_for_benchmark": False,
+        "alignment_valid_for_strict_source_only": False,
     }
+    metadata = {**result.metadata, **protocol}
     diagnostics = {
         **result.diagnostics,
+        **protocol,
         "uses_unlabeled_target_data": True,
         "target_transform_type": target_projection_fit,
-        "alignment_target_projection": PSEUDO_LABEL_TARGET_CALIBRATED_ALIGNMENT,
-        "alignment_target_projection_fit": target_projection_fit,
-        "alignment_target_alignment_rows": 0,
-        "alignment_target_labels_used": False,
-        "alignment_target_pseudo_labels_used": False,
-        "alignment_target_anchor_values_used": False,
-        "alignment_pseudo_label_target_calibrated": True,
-        "alignment_valid_for_benchmark": True,
-        "alignment_protocol": PSEUDO_LABEL_TARGET_CALIBRATED_ALIGNMENT,
     }
     return SourceAlignmentResult(
         train_features=result.train_features,
@@ -2691,6 +2670,20 @@ def run_time_resolved_decode(
     temporal train window, the historical diagonal
     train-time == test-time decoding path is used.
     """
+    label_shuffle_control = _normalize_bool(label_shuffle_control, name="label_shuffle_control")
+    pseudo_label_self_training = _normalize_bool(pseudo_label_self_training, name="pseudo_label_self_training")
+    normalized_temporal_train_window = _normalize_temporal_train_window(temporal_train_window)
+    disabled = {"", "none", "off", "false", "0", "raw"}
+    if str(source_time_selection).strip().lower() not in disabled:
+        if str(alignment_method).strip().lower() not in disabled:
+            raise ValueError("source_time_selection cannot be combined with source alignment; set alignment_method='none'.")
+        if pseudo_label_self_training:
+            raise ValueError("source_time_selection cannot be combined with pseudo_label_self_training.")
+        if str(decoder).strip().lower().replace("-", "_") in {
+            "dann", "domain_adversarial", "domain_adversarial_nn", "domain_adversarial_neural_network"
+        }:
+            raise ValueError("source_time_selection cannot be combined with the DANN decoder.")
+
     epochs, metadata = _load_epochs_and_metadata(
         epochs_path,
         metadata_csv,
@@ -2723,7 +2716,6 @@ def run_time_resolved_decode(
     tuning_scoring = normalize_tuning_scoring(tuning_scoring)
     tuning_c_grid_values = parse_c_grid(tuning_c_grid)
     normalized_decode_window = _normalize_decode_window(decode_window)
-    normalized_temporal_train_window = _normalize_temporal_train_window(temporal_train_window)
     temporal_train_mode_name = _normalize_temporal_train_mode(temporal_train_mode)
     class_prior_correction_name = normalize_class_prior_correction(class_prior_correction)
     source_calibration_name = normalize_source_calibration(source_calibration)

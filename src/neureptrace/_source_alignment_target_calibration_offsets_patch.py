@@ -34,7 +34,6 @@ _SOURCE_ALIGNMENT_PATCH_MODULES = (
     "neureptrace._source_alignment_pseudo_calibration_patch",
     "neureptrace._source_alignment_pseudo_repetition_patch",
     "neureptrace._source_alignment_optimal_transport_patch",
-    "neureptrace._mne_alignment_calibration_anchor_patch",
     "neureptrace._source_alignment_contrastive_patch",
     "neureptrace._source_alignment_oracle_patch",
 )

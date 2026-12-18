@@ -10,7 +10,7 @@ In a Python 3.11–3.14 virtual environment, run these commands from the
 download directory, substituting the version you downloaded.
 
 ```bash
-python -m pip install ./neureptrace-0.9.0-py3-none-any.whl
+python -m pip install ./neureptrace-1.0.0-py3-none-any.whl
 python -m pip check
 neureptrace doctor --skip-optional
 ```

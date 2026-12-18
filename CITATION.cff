@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: "NeuRepTrace: Probabilistic Tracing of Neural Representations over Time"
 type: software
-version: "0.9.0"
+version: "1.0.0"
 authors:
   - family-names: "Pfaff"
     given-names: "Florian"
@@ -24,7 +24,7 @@ keywords:
   - Python
 preferred-citation:
   type: software
-  version: "0.9.0"
+  version: "1.0.0"
   title: "NeuRepTrace: Probabilistic Tracing of Neural Representations over Time"
   authors:
     - family-names: "Pfaff"

@@ -41,6 +41,7 @@ from sklearn.preprocessing import LabelEncoder
 
 from neureptrace import mne_time_decode as _base
 from neureptrace.dataset_config import (
+    _dataset_output_name,
     _fieldtrip_file_specs,
     _validation_section,
     apply_overrides,
@@ -677,13 +678,14 @@ def _preprocessing_normalization_name(preprocessing: Mapping[str, Any]) -> str:
 def _resolve_output(config: Mapping[str, Any], *, config_dir: Path, key: str, default: str) -> Path:
     outputs = _section(config, "outputs")
     value = outputs.get(key, default)
-    dataset_name = str(_section(config, "dataset").get("name", "dataset"))
+    name = _dataset_output_name(config)
+    dataset_name = name or "dataset"
     formatted = str(value).format(dataset=dataset_name)
     path = Path(formatted)
     if path.is_absolute():
         return path
     base = outputs.get("base_dir", "results/{dataset}")
-    base_path = expand_path(str(base).format(dataset=dataset_name), base_dir=Path.cwd())
+    base_path = expand_path(str(base).format(dataset=dataset_name), base_dir=Path.cwd() if name else config_dir)
     return base_path / path
 
 

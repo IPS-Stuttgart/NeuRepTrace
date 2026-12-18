@@ -6,21 +6,24 @@ import argparse
 import copy
 import json
 import os
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from hashlib import sha256
+from numbers import Integral
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from neureptrace._csv import read_metadata_csv
-
 from neureptrace.io.dataset import EpochDataset
 from neureptrace.io.fieldtrip_mat import load_fieldtrip_mat_epochs
 
 SUPPORTED_DATASET_TYPES = {"fieldtrip_mat", "mne_epochs"}
 DEFAULT_SCHEMA_VERSION = "neureptrace.dataset.v1"
 CHANNEL_POLICIES = {"exact", "intersection", "first_dataset"}
+_SIGNED_INT_RANGE = re.compile(r"([+-]?\d+)-([+-]?\d+)")
 _BOOLEAN_PARTICIPANT_TEXT = {"true", "false", "yes", "no"}
 
 
@@ -101,25 +104,19 @@ def apply_overrides(config: Mapping[str, Any], overrides: Sequence[str] | None =
     return updated
 
 
-def _is_boolean_like(value: Any) -> bool:
-    return isinstance(value, bool) or type(value).__name__ == "bool_"
-
-
 def parse_participant_ids(value: Any) -> list[int | str]:
     """Parse compact participant specifications such as ``1-4,6,8``."""
 
     if value is None:
         return []
-    if _is_boolean_like(value):
-        raise ValueError("participants.ids must contain participant identifiers, not booleans.")
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError("participants.ids must be an int, string, or list, not a boolean.")
     if isinstance(value, Mapping):
         raise ValueError("participants.ids must be an int, string, or list, not a mapping.")
-    if isinstance(value, int):
-        return [value]
+    if isinstance(value, Integral):
+        return [int(value)]
     if isinstance(value, str):
-        if value.strip().lower() in _BOOLEAN_PARTICIPANT_TEXT:
-            raise ValueError("participants.ids must contain participant identifiers, not booleans.")
-        parts: Iterable[Any] = [part.strip() for part in value.split(",") if part.strip()]
+        parts: Iterable[Any] = value.split(",")
     elif isinstance(value, Iterable):
         parts = value
     else:
@@ -127,12 +124,12 @@ def parse_participant_ids(value: Any) -> list[int | str]:
 
     parsed: list[int | str] = []
     for part in parts:
-        if _is_boolean_like(part):
+        if isinstance(part, (bool, np.bool_)):
             raise ValueError("participants.ids entries must be participant identifiers, not booleans.")
         if isinstance(part, Mapping):
             raise ValueError("participants.ids entries must be scalars, not mappings.")
-        if isinstance(part, int):
-            parsed.append(part)
+        if isinstance(part, Integral):
+            parsed.append(int(part))
             continue
         text = str(part).strip()
         if not text:
@@ -142,10 +139,9 @@ def parse_participant_ids(value: Any) -> list[int | str]:
         if "," in text:
             parsed.extend(parse_participant_ids(text))
             continue
-        if "-" in text and text.replace("-", "").isdigit():
-            start_text, stop_text = text.split("-", 1)
-            start = int(start_text)
-            stop = int(stop_text)
+        range_match = _SIGNED_INT_RANGE.fullmatch(text)
+        if range_match:
+            start, stop = map(int, range_match.groups())
             step = 1 if stop >= start else -1
             parsed.extend(range(start, stop + step, step))
             continue
@@ -229,25 +225,41 @@ def _dataset_section(config: Mapping[str, Any]) -> dict[str, Any]:
     return dataset
 
 
+def _scalar_dataset_name(value: Any) -> str:
+    """Keep mappings and lists out of result metadata and output filenames."""
+    if value is None or isinstance(value, Mapping):
+        return ""
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        return ""
+    return str(value)
+
+
+def _dataset_output_name(config: Mapping[str, Any]) -> str:
+    """Return a nonblank dataset name, or an empty string for unnamed outputs."""
+    dataset = config.get("dataset")
+    name = _scalar_dataset_name(dataset.get("name") if isinstance(dataset, Mapping) else dataset)
+    return name if name.strip() else ""
+
+
+def _optional_section(config: Mapping[str, Any], name: str) -> dict[str, Any]:
+    value = config.get(name)
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise ConfigValidationError(f"Config section '{name}' must be a mapping.")
+    return dict(value)
+
+
 def _metadata_section(config: Mapping[str, Any]) -> dict[str, Any]:
-    metadata = config.get("metadata", {}) or {}
-    if not isinstance(metadata, dict):
-        raise ConfigValidationError("Config section 'metadata' must be a mapping.")
-    return metadata
+    return _optional_section(config, "metadata")
 
 
 def _validation_section(config: Mapping[str, Any]) -> dict[str, Any]:
-    validation = config.get("validation", {}) or {}
-    if not isinstance(validation, dict):
-        raise ConfigValidationError("Config section 'validation' must be a mapping.")
-    return validation
+    return _optional_section(config, "validation")
 
 
 def _participant_ids(config: Mapping[str, Any]) -> list[int | str]:
-    participants = config.get("participants", {}) or {}
-    if not isinstance(participants, Mapping):
-        raise ConfigValidationError("Config section 'participants' must be a mapping.")
-    return parse_participant_ids(participants.get("ids"))
+    return parse_participant_ids(_optional_section(config, "participants").get("ids"))
 
 
 def validate_dataset_config(
@@ -258,6 +270,9 @@ def validate_dataset_config(
 ) -> list[str]:
     """Validate a dataset config and return non-fatal warnings."""
 
+    _optional_section(config, "participants")
+    decoding = _optional_section(config, "decoding")
+    workflow = _optional_section(config, "workflow")
     warnings: list[str] = []
     schema_version = config.get("schema_version", DEFAULT_SCHEMA_VERSION)
     if schema_version != DEFAULT_SCHEMA_VERSION:
@@ -302,8 +317,7 @@ def validate_dataset_config(
     if channel_policy not in CHANNEL_POLICIES:
         raise ConfigValidationError(f"validation.channel_policy must be one of {sorted(CHANNEL_POLICIES)}.")
 
-    decoding = config.get("decoding", {}) or config.get("workflow", {}) or {}
-    if isinstance(decoding, dict) and "label_column" not in decoding:
+    if "label_column" not in (decoding or workflow):
         warnings.append("No decoding.label_column was configured; decode-from-config will require one.")
 
     if check_files:
@@ -318,7 +332,6 @@ def iter_dataset_files(config: Mapping[str, Any], *, base_dir: str | Path = ".")
 
     dataset = _dataset_section(config)
     dataset_type = dataset.get("type")
-    root = dataset.get("root")
     if dataset_type == "mne_epochs":
         return [
             file_path
@@ -327,30 +340,9 @@ def iter_dataset_files(config: Mapping[str, Any], *, base_dir: str | Path = ".")
             if file_path is not None
         ]
 
-    if dataset_type != "fieldtrip_mat":
-        return []
-
-    files = dataset.get("files")
-    if files:
-        resolved: list[Path] = []
-        for item in files:
-            if isinstance(item, dict):
-                value = item.get("path") or item.get("file")
-            else:
-                value = item
-            if value is None:
-                raise ConfigValidationError("dataset.files entries must contain a path.")
-            resolved.append(expand_path(value, base_dir=base_dir, root=root))
-        return resolved
-
-    template_specs = _participant_file_templates(dataset)
-    if template_specs:
-        participants = _participant_ids(config)
-        return [expand_path(template.format(**_format_values_for_participant(participant)), base_dir=base_dir, root=root) for participant in participants for _role, template, _extra in template_specs]
-
-    participants = _participant_ids(config)
-    template = dataset.get("participant_file") or dataset.get("file_template")
-    return [expand_path(str(template).format(participant=participant), base_dir=base_dir, root=root) for participant in participants]
+    if dataset_type == "fieldtrip_mat":
+        return [path for path, _ in _fieldtrip_file_specs(config, base_dir=base_dir)]
+    return []
 
 
 def _mne_epoch_file_specs(config: Mapping[str, Any], *, base_dir: str | Path) -> list[tuple[Path, Path | None]]:
@@ -365,13 +357,21 @@ def _mne_epoch_file_specs(config: Mapping[str, Any], *, base_dir: str | Path) ->
             participants = _participant_ids(config)
             if not participants:
                 raise ConfigValidationError("mne_epochs dataset.epochs_files mappings require participants.ids.")
-            return [
-                (
-                    expand_path(str(template).format(**_format_values_for_participant(participant)), base_dir=base_dir, root=root),
-                    None,
-                )
-                for participant in participants
-            ]
+            metadata_template = None
+            for key in ("metadata_csv", "metadata_template", "metadata_path"):
+                value = epochs_files.get(key)
+                if value is not None and str(value).strip():
+                    metadata_template = str(value)
+                    break
+            specs = []
+            for participant in participants:
+                values = _format_values_for_participant(participant)
+                epoch_path = expand_path(str(template).format(**values), base_dir=base_dir, root=root)
+                metadata_path = None
+                if metadata_template is not None:
+                    metadata_path = expand_path(metadata_template.format(**values), base_dir=base_dir, root=root)
+                specs.append((epoch_path, metadata_path))
+            return specs
         if isinstance(epochs_files, str):
             return [(expand_path(epochs_files, base_dir=base_dir, root=root), None)]
         specs: list[tuple[Path, Path | None]] = []
@@ -458,6 +458,8 @@ def _fieldtrip_file_specs(config: Mapping[str, Any], *, base_dir: str | Path) ->
     dataset = _dataset_section(config)
     root = dataset.get("root")
     files = dataset.get("files")
+    if isinstance(files, (str, Path)):
+        files = [files]
     if files:
         specs: list[tuple[Path, dict[str, Any]]] = []
         for item in files:
@@ -487,7 +489,7 @@ def _fieldtrip_file_specs(config: Mapping[str, Any], *, base_dir: str | Path) ->
     template = dataset.get("participant_file") or dataset.get("file_template")
     specs = []
     for participant in participants:
-        path = expand_path(str(template).format(participant=participant), base_dir=base_dir, root=root)
+        path = expand_path(str(template).format(**_format_values_for_participant(participant)), base_dir=base_dir, root=root)
         specs.append((path, {"participant": participant}))
     return specs
 

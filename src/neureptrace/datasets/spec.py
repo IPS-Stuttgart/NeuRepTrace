@@ -330,6 +330,8 @@ def _role_to_file_roles(spec: Mapping[str, Any], files: Mapping[str, str]) -> di
             file_role = value.get("file_role", role)
         else:
             file_role = value
+        if str(file_role) not in files:
+            raise ValueError(f"roles.{role}.file_role='{file_role}' is not defined in participants.files")
         role_to_file_role[str(role)] = str(file_role)
     return role_to_file_role
 

@@ -1,8 +1,15 @@
 # Compatibility and upgrades
 
-Version 0.9.0 is the stabilization release. It identifies the interfaces
-intended to remain compatible throughout 1.x. Pin the version and record
-the environment when reproducing an analysis.
+Version 1.0.0 adopts the stable interfaces identified in 0.9.0. Pin the
+version and record the environment when reproducing an analysis.
+
+## Upgrading from 0.9.0
+
+The supported commands, Python entry points and probability table format
+are unchanged. Dataset checks and time-decoding validation now run in the
+modules that implement them. Remove any imports of private patch modules.
+If you use benchmark resume, allow for a first run with the new version to
+rebuild cached stages.
 
 ## Supported commands
 

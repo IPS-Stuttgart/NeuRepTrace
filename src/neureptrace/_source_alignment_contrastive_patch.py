@@ -44,7 +44,6 @@ def _apply_existing_source_alignment_patches(source_alignment: ModuleType) -> No
     for module_name in (
         "neureptrace._source_alignment_anchor_patch",
         "neureptrace._source_alignment_pseudo_calibration_patch",
-        "neureptrace._mne_alignment_calibration_anchor_patch",
     ):
         try:
             module = importlib.import_module(module_name)

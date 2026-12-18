@@ -369,11 +369,16 @@ def _parse_root(mapping: Mapping[str, Any]) -> DatasetRoot:
 
 
 def _parse_labels(mapping: Mapping[str, Any]) -> LabelSpec:
+    chance_classes = mapping.get("chance_classes")
+    index_base = mapping.get("index_base")
     return LabelSpec(
         column=_optional_str(mapping, "column"),
-        chance_classes=_optional_int(mapping, "chance_classes"),
-        index_base=int(mapping.get("index_base", 0)),
-        subtract_one_when_no_null_class=bool(mapping.get("subtract_one_when_no_null_class", False)),
+        chance_classes=None if chance_classes is None else _integer(chance_classes, name="labels.chance_classes", minimum=1),
+        index_base=0 if index_base is None else _integer(index_base, name="labels.index_base", minimum=0),
+        subtract_one_when_no_null_class=_boolean(
+            mapping.get("subtract_one_when_no_null_class"),
+            name="labels.subtract_one_when_no_null_class",
+        ),
     )
 
 
@@ -696,15 +701,73 @@ def _optional_str(mapping: Mapping[str, Any], key: str) -> str | None:
     return text or None
 
 
-def _optional_float(mapping: Mapping[str, Any], key: str) -> float | None:
-    return None if mapping.get(key) is None else float(mapping[key])
+def _is_boolean(value: Any) -> bool:
+    return isinstance(value, (bool, np.bool_))
+
+
+def _finite_float(value: Any, *, name: str, allow_positive_infinity: bool = False) -> float:
+    if _is_boolean(value):
+        raise ValueError(f"{name} must be a finite numeric value.")
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a finite numeric value.") from exc
+    if not np.isfinite(number) and not (allow_positive_infinity and np.isposinf(number)):
+        raise ValueError(f"{name} must be a finite numeric value.")
+    return float(number)
+
+
+def _integer(value: Any, *, name: str, minimum: int | None = None) -> int:
+    if _is_boolean(value):
+        raise ValueError(f"{name} must be an integer.")
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be an integer.") from exc
+    if not np.isfinite(number) or not number.is_integer():
+        raise ValueError(f"{name} must be an integer.")
+    integer = int(number)
+    if minimum is not None and integer < minimum:
+        raise ValueError(f"{name} must be at least {minimum}.")
+    return integer
+
+
+def _boolean(value: Any, *, name: str, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if _is_boolean(value):
+        return bool(value)
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in {"1", "true", "yes", "on"}:
+            return True
+        if text in {"0", "false", "no", "off"}:
+            return False
+    if isinstance(value, (int, float, np.integer, np.floating)):
+        number = float(value)
+        if np.isfinite(number) and number in {0.0, 1.0}:
+            return bool(number)
+    raise ValueError(f"{name} must be a boolean value.")
 
 
 def _optional_int(mapping: Mapping[str, Any], key: str) -> int | None:
-    return None if mapping.get(key) is None else int(mapping[key])
+    value = mapping.get(key)
+    if value is None:
+        return None
+    return _integer(value, name=key)
+
+
+def _optional_float(mapping: Mapping[str, Any], key: str) -> float | None:
+    value = mapping.get(key)
+    if value is None:
+        return None
+    return _finite_float(value, name=key)
 
 
 def _two_float_tuple(value: Any, name: str) -> tuple[float, float]:
     if not isinstance(value, Sequence) or isinstance(value, (str, bytes)) or len(value) != 2:
         raise ValueError(f"{name} must contain exactly two numeric values.")
-    return float(value[0]), float(value[1])
+    return (
+        _finite_float(value[0], name=f"{name}[0]"),
+        _finite_float(value[1], name=f"{name}[1]", allow_positive_infinity=name == "preprocessing_defaults.frequency_range_hz"),
+    )
