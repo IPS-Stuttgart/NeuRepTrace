@@ -115,7 +115,8 @@ def _assert_basic_epochs_invariants(path: Path, epochs: mne.BaseEpochs, metadata
     assert np.all(bounds[:, 1] >= bounds[:, 0])
     np.testing.assert_array_equal(bounds, raw.sampleinfo)
     np.testing.assert_array_equal(metadata["trial"], np.arange(len(epochs)))
-    np.testing.assert_array_equal(condition, raw.trialinfo[:, 0] - 1)
+    np.testing.assert_array_equal(condition, raw.trialinfo.ravel() - 1)
+    np.testing.assert_allclose(epochs.times, raw.time.flat[0].ravel(), rtol=0, atol=1e-10)
     for trial, original in zip(data, raw.trial.flat, strict=True):
         np.testing.assert_array_equal(trial, original)
 
@@ -173,7 +174,7 @@ def test_fieldtrip_preserves_trials_across_sample_clock_resets(tmp_path: Path) -
         "time": times,
         "label": np.array(["MEG001", "MEG002"], dtype=object),
         "sampleinfo": np.array([[10, 14], [20, 24], [2, 6], [12, 16]]),
-        "trialinfo": np.array([[1], [2], [1], [2]]),
+        "trialinfo": np.array([[1, 2, 1, 2]]),
     }
     savemat(path, {"data": raw})
     epochs, metadata, _ = _load_fieldtrip(path)
@@ -218,8 +219,14 @@ def test_fieldtrip_main_and_cue_files_are_transfer_compatible(main_recording) ->
     _assert_basic_epochs_invariants(cue_path, cue_epochs, cue_metadata)
 
     assert main_epochs.ch_names == cue_epochs.ch_names
-    assert np.allclose(main_epochs.times, cue_epochs.times)
-    assert _data_array(main_epochs).shape[1:] == _data_array(cue_epochs).shape[1:]
+    # Cue recordings can extend beyond the main epochs. Require the entire
+    # main time grid to be present at the same sampling rate, without resampling.
+    assert cue_epochs.info["sfreq"] == pytest.approx(main_epochs.info["sfreq"])
+    first, last = cue_epochs.time_as_index(main_epochs.times[[0, -1]], use_rounding=True)
+    assert 0 <= first < last < len(cue_epochs.times)
+    cue_window = slice(first, last + 1)
+    np.testing.assert_allclose(main_epochs.times, cue_epochs.times[cue_window], rtol=0, atol=1e-10)
+    assert _data_array(main_epochs).shape[1:] == _data_array(cue_epochs)[:, :, cue_window].shape[1:]
     assert set(main_metadata[_condition_column(main_metadata)]) == set(cue_metadata[_condition_column(cue_metadata)])
 
 
