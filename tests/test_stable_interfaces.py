@@ -39,6 +39,16 @@ CONTRACT = (
 )
 
 
+REQUIRED_KEYWORDS = {
+    "evaluate_neural_decoders": "label_column",
+    "ProbabilityObservationTable.from_decoded_fold": (
+        "probabilities test_labels predictions class_names test_indices fold decoder backend emission_mode time"
+    ),
+    "permutation_refits": "label_column group_column n_permutations",
+    "neural_refits": "n_permutations",
+}
+
+
 @pytest.mark.parametrize("module, name, positional, keywords", CONTRACT)
 def test_stable_python_call(module, name, positional, keywords):
     target = import_module(f"neureptrace.{module}")
@@ -46,6 +56,9 @@ def test_stable_python_call(module, name, positional, keywords):
     signature = inspect.signature(entry)
     assert set(keywords.split()) <= signature.parameters.keys()
     signature.bind(*([None] * positional), **dict.fromkeys(keywords.split()))
+    required = REQUIRED_KEYWORDS.get(name, "").split()
+    minimum = 0 if name == "make_decoder" else positional
+    signature.bind(*([None] * minimum), **dict.fromkeys(required))
     policy = (Path(__file__).parents[1] / "docs" / "compatibility.md").read_text(encoding="utf-8")
     assert f"`{name.split('.')[-1]}`" in policy or f"`{name}`" in policy
 
