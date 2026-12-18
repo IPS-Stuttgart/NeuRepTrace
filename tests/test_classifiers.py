@@ -1,4 +1,5 @@
 import importlib.util
+import subprocess
 import sys
 import warnings
 from unittest.mock import patch
@@ -255,14 +256,19 @@ def test_prediction_scores_returns_nan_without_score_api():
     assert np.isnan(scores).tolist() == [True, True, True]
 
 
-def test_optional_ml_dependencies_are_lazy_imported(multiclass_data):
-    features, labels = multiclass_data
+def test_optional_ml_dependencies_are_lazy_imported():
+    # A previous test may have trained a neural model in the pytest process.
+    code = """
+import sys
+import numpy as np
+from neureptrace.decoding.classifiers import train_classifier
 
-    train_classifier(features, labels, "multiclass-svm", 1.0)
-
-    assert "xgboost" not in sys.modules
-    assert "torch" not in sys.modules
-    assert "pytorch_lightning" not in sys.modules
+features = np.arange(24, dtype=float).reshape(12, 2)
+train_classifier(features, np.arange(12) % 3, "multiclass-svm", 1.0)
+for name in ("xgboost", "torch", "pytorch_lightning"):
+    assert name not in sys.modules, name
+"""
+    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 def test_seeded_torch_data_loaders_are_reproducible():

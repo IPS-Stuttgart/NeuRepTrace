@@ -16,6 +16,9 @@ from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
+from sklearn.utils.metaestimators import available_if
+
+from neureptrace.decoding._probabilities import validated_probabilities
 
 DEFAULT_CLASSIFIER_PARAMS = {
     "lasso": 0.005,
@@ -160,10 +163,9 @@ class DecodedLabelClassifier:
                 scores[row_index, int(encoded_label)] = 1.0
         return scores
 
+    @available_if(lambda self: hasattr(self.model, "predict_proba"))
     def predict_proba(self, features: Sequence[Sequence[float]] | np.ndarray) -> np.ndarray:
-        if not hasattr(self.model, "predict_proba"):
-            raise AttributeError(f"{self.model.__class__.__name__!r} object has no attribute 'predict_proba'")
-        return np.asarray(self.model.predict_proba(features), dtype=float)
+        return validated_probabilities(self.model.predict_proba(features), features, self.classes_)
 
     def _decode(self, encoded_labels: Sequence[int] | np.ndarray) -> np.ndarray:
         encoded_labels = np.asarray(encoded_labels, dtype=int)

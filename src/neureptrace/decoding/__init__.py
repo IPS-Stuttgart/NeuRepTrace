@@ -18,6 +18,7 @@ from sklearn.naive_bayes import GaussianNB
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import LinearSVC
+from sklearn.utils.metaestimators import available_if
 
 from neureptrace._decoding_adaptive_calibration import AdaptiveCalibratedClassifierCV
 from neureptrace.decoding._probabilities import real_scores, validated_probabilities
@@ -305,18 +306,17 @@ class RegistryDecoder(ClassifierMixin, BaseEstimator):
                 return scores[:, 1] - scores[:, 0]
             return scores
         if hasattr(raw_model, "predict_proba"):
-            probabilities = np.asarray(raw_model.predict_proba(features), dtype=float)
+            probabilities = validated_probabilities(raw_model.predict_proba(features), features, self.classes_)
             if probabilities.ndim == 2 and probabilities.shape[1] == 2:
                 return np.log(np.clip(probabilities[:, 1], 1e-12, 1.0)) - np.log(np.clip(probabilities[:, 0], 1e-12, 1.0))
             return np.log(np.clip(probabilities, 1e-12, 1.0))
         return np.asarray(self.model_.decision_function(features), dtype=float)
 
+    # Calibrators inspect response methods on the fitted pipeline. A
+    # margin-only SVM must expose decision_function without predict_proba.
+    @available_if(lambda self: hasattr(getattr(self, "model_", None), "predict_proba"))
     def predict_proba(self, features: Sequence[Sequence[float]] | np.ndarray) -> np.ndarray:
-        if not hasattr(self, "model_"):
-            raise RuntimeError("RegistryDecoder must be fitted before prediction.")
-        if not hasattr(self.model_, "predict_proba"):
-            raise AttributeError(f"{self.classifier!r} does not provide predict_proba")
-        return np.asarray(self.model_.predict_proba(features), dtype=float)
+        return validated_probabilities(self.model_.predict_proba(features), features, self.classes_)
 
 
 class TorchMLPClassifier(ClassifierMixin, BaseEstimator):

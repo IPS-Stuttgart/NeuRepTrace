@@ -208,21 +208,9 @@ class AdaptiveCalibratedClassifierCV(ClassifierMixin, BaseEstimator):
 
     def predict_proba(self, features):
         model = self._model()
-        if hasattr(model, "predict_proba"):
-            probabilities = np.asarray(model.predict_proba(features), dtype=float)
-            if probabilities.ndim == 2:
-                return probabilities
-        from neureptrace.decoding import score_to_probabilities
+        from neureptrace.decoding import predict_emission_probabilities
 
-        if hasattr(model, "decision_function"):
-            return score_to_probabilities(model.decision_function(features))
-        predictions = np.asarray(model.predict(features))
-        probabilities = np.zeros((predictions.shape[0], self.classes_.shape[0]), dtype=float)
-        internal_classes = np.asarray(self.internal_classes_)
-        lookup = {label: index for index, label in enumerate(internal_classes.tolist())}
-        for row_index, label in enumerate(predictions.tolist()):
-            probabilities[row_index, lookup[label]] = 1.0
-        return probabilities
+        return predict_emission_probabilities(model, features)
 
     def decision_function(self, features):
         model = self._model()
