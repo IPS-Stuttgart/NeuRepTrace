@@ -6,7 +6,7 @@ from __future__ import annotations
 import importlib
 
 __all__ = ["__version__"]
-__version__ = "0.1.1"
+__version__ = "0.9.0"
 
 from . import (  # noqa: E402
     _adaptive_normalization_bool_config_patch,
@@ -44,17 +44,8 @@ from . import (  # noqa: E402
     _dataset_config_files_string_patch,
     _dataset_config_participant_patch,
     _dataset_name_config_patch,
-    _dataset_spec_csv_group_column_patch,
     _dataset_spec_numeric_validation_patch,
     _dataset_spec_role_reference_patch,
-    _decoding_adaptive_calibration,
-    _decoding_c_grid_patch,
-    _decoding_classifier_param_patch,
-    _decoding_grouped_cv_patch,
-    _decoding_option_type_validation_patch,
-    _decoding_probability_patch,
-    _decoding_regularization_patch,
-    _decoder_random_state_patch,
     _domain_importance_bool_config_patch,
     _domain_importance_epsilon_patch,
     _emission_compare_empty_pairs_patch,
@@ -92,15 +83,6 @@ from . import (  # noqa: E402
     _mne_time_decode_ensemble_param_validation_patch,
     _mne_time_decode_float_sequence_validation_patch,
     _nll_eps_validation_patch,
-    _observation_schema_bool_numeric_patch,
-    _observation_schema_label_patch,
-    _observation_schema_probability_patch,
-    _observation_schema_string_columns_patch,
-    _observation_ensemble_missing_label_patch,
-    _observation_ensemble_partial_class_columns_patch,
-    _observation_ensemble_source_debias_bool_patch,
-    _observation_ensemble_string_groups_patch,
-    _observation_ensemble_ungrouped_metrics_patch,
     _onset_boolean_summary_patch,
     _openneuro_alignment_compare_missing_context_patch,
     _openneuro_alignment_compare_structured_values_patch,
@@ -110,11 +92,8 @@ from . import (  # noqa: E402
     _openneuro_real_shuffle_bool_patch,
     _openneuro_real_shuffle_time_selection_patch,
     _paired_stats_tie_patch,
-    _patch_composition_regression_fix,
     _pls_da_composite_labels_patch,
     _precomputed_foundation_row_id_patch,
-    _probability_stacking_group_summary_patch,
-    _probability_stacking_bool_validation_patch,
     _random_state_config_patch,
     _random_subspace_pipeline_weight_patch,
     _reaction_time_trial_index_base_patch,
@@ -142,12 +121,10 @@ from . import (  # noqa: E402
     _source_alignment_target_calibration_offsets_patch,
     _source_alignment_target_seed_patch,
     _source_alignment_times_validation_patch,
-    _source_bagging_fraction_bounds_patch,
     _source_centroid_numeric_config_patch,
     _source_domain_generalization_composite_patch,
     _source_ensemble_tuple_domains_patch,
     _source_free_standardize_target_patch,
-    _source_free_probability_rows_patch,
     _source_free_soft_prototypes_patch,
     _source_free_tuple_labels_patch,
     _source_gaussian_mahalanobis_numpy_scalar_patch,
@@ -199,7 +176,6 @@ _alignment_window_config_patch.install()
 _dataset_config_participant_patch.install()
 _dataset_config_files_string_patch.install()
 _dataset_name_config_patch.install()
-_dataset_spec_csv_group_column_patch.install()
 _dataset_spec_numeric_validation_patch.install()
 _dataset_spec_role_reference_patch.install()
 _metadata_column_validation_patch.install()
@@ -234,27 +210,8 @@ _lora_few_shot_tuple_subject_patch.install()
 _lora_few_shot_numeric_config_patch.install()
 _loso_diagnostics_finite_time_selection_patch.install()
 _loso_source_cv_group_support_patch.install()
-_decoding_regularization_patch.install()
-_decoder_random_state_patch.install()
-_decoding_adaptive_calibration.install()
-_decoding_c_grid_patch.install()
-_decoding_classifier_param_patch.install()
-_decoding_grouped_cv_patch.install()
-_decoding_option_type_validation_patch.install()
-_decoding_probability_patch.install()
 _domain_importance_bool_config_patch.install()
 _domain_importance_epsilon_patch.install()
-_observation_schema_bool_numeric_patch.install()
-_observation_schema_probability_patch.install()
-_observation_schema_label_patch.install()
-_observation_schema_string_columns_patch.install()
-_observation_ensemble_partial_class_columns_patch.install()
-_observation_ensemble_source_debias_bool_patch.install()
-_observation_ensemble_string_groups_patch.install()
-_observation_ensemble_ungrouped_metrics_patch.install()
-_observation_ensemble_missing_label_patch.install()
-_probability_stacking_group_summary_patch.install()
-_probability_stacking_bool_validation_patch.install()
 _pls_da_composite_labels_patch.install()
 _precomputed_foundation_row_id_patch.install()
 _openneuro_alignment_compare_missing_context_patch.install()
@@ -322,12 +279,10 @@ _source_alignment_target_calibration_offsets_patch.install()
 _source_alignment_times_validation_patch.install()
 _source_alignment_target_seed_patch.install()
 _source_alignment_cli_choices_patch.install()
-_source_bagging_fraction_bounds_patch.install()
 _source_centroid_numeric_config_patch.install()
 _source_domain_generalization_composite_patch.install()
 _source_ensemble_tuple_domains_patch.install()
 _source_free_standardize_target_patch.install()
-_source_free_probability_rows_patch.install()
 _source_free_soft_prototypes_patch.install()
 _source_free_tuple_labels_patch.install()
 _source_gaussian_mahalanobis_numpy_scalar_patch.install()
@@ -374,4 +329,3 @@ _tuple_label_calibration_split_patch.install()
 _unlabeled_anchor_tuple_patch.install()
 _vrex_numeric_config_patch.install()
 _windowed_composite_labels_patch.install()
-_patch_composition_regression_fix.install()

@@ -36,11 +36,13 @@ def test_grouped_cli_json_list_exposes_aliases(capsys) -> None:
     assert commands["doctor"] == {
         "command": "doctor",
         "module": "neureptrace.doctor",
+        "stability": "stable",
         "aliases": ["check", "env"],
     }
     assert commands["check"] == {
         "command": "check",
         "module": "neureptrace.doctor",
+        "stability": "stable",
         "aliases": ["doctor", "env"],
     }
     assert commands["stimulus-detect"]["module"] == "neureptrace.stimulus_detection"

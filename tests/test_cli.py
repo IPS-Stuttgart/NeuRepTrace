@@ -77,8 +77,9 @@ def test_primary_grouped_cli_commands_have_direct_console_scripts():
     pyproject = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
     scripts = pyproject["tool"]["poetry"]["scripts"]
 
-    grouped_only_aliases = {
+    grouped_only_commands = {
         "dataset-config",
+        "demo",
         "ensemble-observations",
         "event-detection",
         "mne-transfer-decode",
@@ -90,7 +91,7 @@ def test_primary_grouped_cli_commands_have_direct_console_scripts():
     missing = []
     mismatched = []
     for command, module in sorted(cli.COMMAND_MODULES.items()):
-        if command in grouped_only_aliases:
+        if command in grouped_only_commands:
             continue
         script_name = f"neureptrace-{command}"
         expected_target = f"{module}:main"

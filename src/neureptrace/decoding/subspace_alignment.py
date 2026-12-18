@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
+from neureptrace.decoding._probabilities import probabilities_or_none as _probabilities_or_none
 from sklearn.base import BaseEstimator, clone
 from sklearn.linear_model import LogisticRegression
 
@@ -283,20 +284,6 @@ def _effective_components(value: int | str | float, *, source_rows: int, target_
     if not np.isfinite(requested) or requested % 1.0 != 0.0 or requested < 1.0:
         raise ValueError("n_components must be a positive integer or 'all'.")
     return min(int(requested), max_components)
-
-
-def _probabilities_or_none(model: BaseEstimator, features: np.ndarray) -> np.ndarray | None:
-    if hasattr(model, "predict_proba"):
-        probs = np.asarray(model.predict_proba(features), dtype=float)
-        return _normalize_probability_rows(probs)
-    if hasattr(model, "decision_function"):
-        scores = np.asarray(model.decision_function(features), dtype=float)
-        if scores.ndim == 1:
-            scores = np.column_stack([-scores, scores])
-        shifted = scores - np.max(scores, axis=1, keepdims=True)
-        exp_scores = np.exp(np.clip(shifted, -50.0, 50.0))
-        return _normalize_probability_rows(exp_scores)
-    return None
 
 
 def _encode_object_labels(labels: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

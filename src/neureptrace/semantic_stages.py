@@ -7,6 +7,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from neureptrace._csv import read_identifier_csv
+
 from neureptrace.mne_time_decode import _normalize_nonnegative_float, _normalize_unit_interval_float
 from neureptrace.temporal_model import _validate_probability_matrix, sequence_key_columns, validate_unique_sequence_times
 
@@ -104,7 +106,7 @@ def read_state_traces(csv_paths: list[Path]) -> pd.DataFrame:
 
     frames = []
     for csv_path in csv_paths:
-        frame = pd.read_csv(csv_path)
+        frame = read_identifier_csv(csv_path)
         missing = [column for column in ("time", "viterbi_class") if column not in frame.columns]
         if missing:
             raise ValueError(f"{csv_path} is missing required columns: {missing}")

@@ -681,8 +681,8 @@ The workflow rewrites the committed manifest to use the supplied `data_root`,
 runs logistic regression, LDA, and calibrated linear SVM across all 19 staged
 NOD-EEG subjects, then uploads only compact summary, calibration, and inference
 artifacts. The benchmark step uses `--resume`, so a rerun in the same output
-directory skips completed subject-decoder rows whose result and calibration-bin
-CSVs already exist. Use an absolute `data_root` when the self-hosted runner
+directory reuses subject-decoder rows whose completion records still match
+the inputs, settings, software and outputs. Use an absolute `data_root` when the self-hosted runner
 keeps the NOD files outside the repository workspace.
 
 The same workflow can run the tuned PCA-whitened logistic manifest:
@@ -815,14 +815,24 @@ The benchmark should produce held-out probabilities with traceable splits,
 calibration metrics and a prespecified comparison that can be reproduced
 across subjects, sessions and decoder variants.
 
-For interrupted runs, rerun the same command with `--resume`. NeuRepTrace will keep
-complete existing rows, regenerate missing rows, and rebuild the aggregate
-summary and plot from the combined output set.
+After an interruption, rerun the same command with `--resume`. Each completed
+row has a `.resume.json` file beside its result CSV. NeuRepTrace checks the
+effective settings, resolved paths, SHA-256 hashes of the epochs and metadata
+or events, package version and source, Python version and numerical dependency
+versions. It also checks the contents of every requested output, including
+generated metadata, calibration bins and probability observations. This reads
+the input files even when all rows are reusable.
 
-When `--observation-dir` is requested, resume mode also requires the matching
-subject observation CSV before skipping a manifest row. This prevents a run from
-appearing complete when metric summaries exist but the probability traces needed
-for downstream state modeling are missing.
+The ensemble and temporal smoothing steps have separate records beside their
+observation CSVs. Each depends on its own settings, the ordered input observations
+and both of its output CSVs. Changing the smoothing window, for example, leaves
+matching decoder results reusable. The aggregate summary, provenance and any
+requested plot are rebuilt on every run.
+
+A missing or invalid record, including CSVs from older releases, triggers
+recomputation. NeuRepTrace removes the old record before writing outputs and
+atomically publishes its replacement only after the stage succeeds. Keep the
+records with the CSVs and use separate output directories for concurrent runs.
 
 For the following exploratory comparison, run the full animate/inanimate
 manifest with `--observation-dir results/nod_animate_all/observations` and

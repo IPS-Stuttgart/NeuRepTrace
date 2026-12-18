@@ -7,6 +7,7 @@ repo_name: IPS-Stuttgart/NeuRepTrace
 nav:
     - Home: index.md
     - Getting Started: getting-started.md
+    - Compatibility and upgrades: compatibility.md
     - Diagnostics: doctor.md
     - Data Staging: data-staging.md
     - Resilient OpenNeuro Staging: openneuro-resilient-staging.md

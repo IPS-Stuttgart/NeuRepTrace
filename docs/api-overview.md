@@ -2,13 +2,13 @@
 
 ## From epochs to evidence in Python
 
-Run this example from the repository root with the standard installation.
+Run this example with the standard installation.
 The simulation adds hand information in both windows and finger information
 only in the later window. Each participant serves as the held-out subject
 once. The logistic baseline runs on the CPU.
 
 ```python
-from examples.representation_evidence import CONTRASTS, HANDS, WINDOWS, simulate
+from neureptrace.demo import CONTRASTS, HANDS, WINDOWS, simulate
 from neureptrace.evidence import analyze_evidence
 from neureptrace.neural_decode import evaluate_neural_decoders
 

@@ -3,7 +3,7 @@ name: Create version tag and GitHub release
 #checkov:skip=CKV_GHA_7: Manual release inputs only control dry-run behavior and release-note generation; package build inputs remain fixed to the checked-out source.
 on: # yamllint disable-line rule:truthy
     pull_request:
-        types: [closed]
+        types: [opened, synchronize, reopened, closed]
         branches:
             - main
     workflow_dispatch:
@@ -14,7 +14,7 @@ on: # yamllint disable-line rule:truthy
                 type: boolean
                 default: true
             release_notes_mode:
-                description: "How to generate release notes for manual runs"
+                description: "Use versioned notes with GitHub as fallback, or generate Copilot notes"
                 required: true
                 type: choice
                 default: github
@@ -23,17 +23,18 @@ on: # yamllint disable-line rule:truthy
                     - copilot
 
 permissions:
-    contents: write
+    contents: read
 
 concurrency:
-    group: ${{ github.workflow }}-${{ github.repository }}
+    group: ${{ github.workflow }}-${{ github.repository }}-${{ github.event.action != 'closed' && github.event.pull_request.number || 'release' }}
     cancel-in-progress: false
 
 jobs:
     check_version_tag:
         runs-on: ubuntu-latest
-        if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true }}
+        if: ${{ github.event.action != 'closed' || github.event.pull_request.merged == true }}
         outputs:
+            revision: ${{ steps.set_mode.outputs.revision }}
             package_name: ${{ steps.extract_project_metadata.outputs.package_name }}
             tag_version: ${{ steps.extract_project_metadata.outputs.tag_version }}
             tag_exists: ${{ steps.check_tag.outputs.tag_exists }}
@@ -44,14 +45,19 @@ jobs:
               uses: actions/checkout@v7
               with:
                   fetch-depth: 0
-                  ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.merge_commit_sha || github.ref_name }}
+                  ref: ${{ github.event.action == 'closed' && github.event.pull_request.merge_commit_sha || github.sha }}
+                  persist-credentials: false
 
             - name: Set mode
               id: set_mode
               shell: bash
               run: |
+                  echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
                   if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.dry_run }}" = "true" ]; then
                     echo "dry_run=true" >> "$GITHUB_OUTPUT"
+                  elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+                    echo "Run a live release from main or select dry_run."
+                    exit 1
                   else
                     echo "dry_run=false" >> "$GITHUB_OUTPUT"
                   fi
@@ -96,7 +102,8 @@ jobs:
               env:
                   VERSION: ${{ steps.extract_project_metadata.outputs.tag_version }}
               run: |
-                  if git ls-remote --exit-code --tags origin "refs/tags/${VERSION}" >/dev/null 2>&1; then
+                  # The full checkout includes tags. Only a new version can be published.
+                  if git show-ref --verify --quiet "refs/tags/${VERSION}"; then
                     echo "tag_exists=1" >> "$GITHUB_OUTPUT"
                   else
                     echo "tag_exists=0" >> "$GITHUB_OUTPUT"
@@ -110,45 +117,99 @@ jobs:
                   echo "Run this workflow with dry_run=true to test the build and release notes without creating a release."
                   exit 1
 
-    create_tag:
+    verify_wheel:
         needs: check_version_tag
         runs-on: ubuntu-latest
-        if: ${{ needs.check_version_tag.outputs.dry_run != 'true' && needs.check_version_tag.outputs.tag_exists != '1' }}
-        outputs:
-            tag_set: ${{ steps.create_tag.outputs.tag_set }}
+        if: ${{ github.event.action != 'closed' || needs.check_version_tag.outputs.tag_exists == '0' }}
+        timeout-minutes: 20
+        env:
+            PACKAGE_NAME: ${{ needs.check_version_tag.outputs.package_name }}
+            VERSION: ${{ needs.check_version_tag.outputs.tag_version }}
         steps:
             - name: Check out repository
               uses: actions/checkout@v7
               with:
-                  fetch-depth: 0
-                  ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.merge_commit_sha || github.ref_name }}
+                  ref: ${{ needs.check_version_tag.outputs.revision }}
+                  persist-credentials: false
 
-            - name: Create annotated version tag
-              id: create_tag
+            - name: Set up Python
+              uses: actions/setup-python@v7
+              with:
+                  python-version: "3.13"
+
+            - name: Build source distribution and wheel
+              run: |
+                  python -m pip install build
+                  python -m build
+
+            - name: Test the installed wheel outside the checkout
               shell: bash
               env:
-                  VERSION: ${{ needs.check_version_tag.outputs.tag_version }}
+                  MPLBACKEND: Agg
+                  OPENBLAS_NUM_THREADS: "1"
+                  OMP_NUM_THREADS: "1"
+                  MKL_NUM_THREADS: "1"
               run: |
-                  git config user.name "github-actions[bot]"
-                  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-                  git tag -a "${VERSION}" -m "Release ${VERSION}"
-                  git push origin "${VERSION}"
-                  echo "tag_set=true" >> "$GITHUB_OUTPUT"
+                  shopt -s nullglob
+                  wheels=("$GITHUB_WORKSPACE"/dist/*.whl)
+                  if [ "${#wheels[@]}" -ne 1 ]; then
+                    echo "Expected exactly one wheel in dist/"
+                    exit 1
+                  fi
+                  unset PYTHONPATH
+                  cd "$(mktemp -d "$RUNNER_TEMP/neureptrace.XXXXXXXX")"
+                  python -m venv venv
+                  export PATH="$PWD/venv/bin:$PATH"
+                  python -m pip install "${wheels[0]}"
+                  python -m pip check
+                  python -I - <<'PY'
+                  import os
+                  import sys
+                  from importlib.metadata import distribution, version
+                  from pathlib import Path
 
-    build_and_release:
+                  import neureptrace
+
+                  if not Path(neureptrace.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()):
+                      raise SystemExit(f"Unexpected package location: {neureptrace.__file__}")
+                  expected = os.environ["VERSION"]
+                  installed = version(os.environ["PACKAGE_NAME"])
+                  if installed != expected or neureptrace.__version__ != expected:
+                      raise SystemExit(f"Expected {expected}, found metadata {installed}, module {neureptrace.__version__}")
+                  for entry in distribution(os.environ["PACKAGE_NAME"]).entry_points:
+                      if entry.group == "console_scripts" and not callable(entry.load()):
+                          raise SystemExit(f"Invalid entry point {entry.name}")
+                  PY
+                  test "$(neureptrace --version)" = "neureptrace $VERSION"
+                  neureptrace doctor --skip-optional
+                  neureptrace demo --condition-on-hand --permutations 9 --output-dir demo
+                  for file in report.md manifest.json endpoints.csv observations.csv; do
+                    test -s "demo/$file"
+                  done
+                  neureptrace evidence --observations demo/observations.csv --plot --output-dir replay
+                  test -s replay/report.md
+
+                  # Exercise the installed distribution with freshly resolved
+                  # dependencies as well as the separate lockfile CI matrix.
+                  python -m pip install pytest
+                  cd "$GITHUB_WORKSPACE"
+                  python -m pytest -q --tb=short
+
+            - name: Save tested distributions for release
+              if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true }}
+              uses: actions/upload-artifact@v7
+              with:
+                  name: tested-distributions
+                  path: dist/*
+                  if-no-files-found: error
+                  overwrite: true
+
+    release:
         needs:
             - check_version_tag
-            - create_tag
+            - verify_wheel
         runs-on: ubuntu-latest
-        if: >-
-            ${{
-              always() &&
-              needs.check_version_tag.result == 'success' &&
-              (
-                needs.check_version_tag.outputs.dry_run == 'true' ||
-                needs.create_tag.result == 'success'
-              )
-            }}
+        if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true }}
         permissions:
             contents: write
         env:
@@ -161,17 +222,13 @@ jobs:
               uses: actions/checkout@v7
               with:
                   fetch-depth: 0
-                  ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.merge_commit_sha || github.ref_name }}
+                  ref: ${{ needs.check_version_tag.outputs.revision }}
 
-            - name: Set up Python
-              uses: actions/setup-python@v7
+            - name: Download tested distributions
+              uses: actions/download-artifact@v8
               with:
-                  python-version: "3.13"
-
-            - name: Install build backend frontend
-              run: |
-                  python -m pip install --upgrade pip
-                  python -m pip install build
+                  name: tested-distributions
+                  path: dist
 
             - name: Find previous tag
               id: prev_tag
@@ -180,23 +237,13 @@ jobs:
                   PREV_TAG="$(git tag --sort=-version:refname | grep -vx "${VERSION}" | sed -n '1p' || true)"
                   echo "tag=${PREV_TAG}" >> "$GITHUB_OUTPUT"
 
-            - name: Determine head ref for release notes
-              id: head_ref
-              shell: bash
-              run: |
-                  if [ "${DRY_RUN}" = "true" ]; then
-                    echo "ref=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
-                  else
-                    echo "ref=${VERSION}" >> "$GITHUB_OUTPUT"
-                  fi
-
             - name: Generate Copilot release notes
               if: ${{ env.RELEASE_NOTES_MODE == 'copilot' && steps.prev_tag.outputs.tag != '' }}
               id: ai_notes
               uses: FlorianPfaff/copilot-release-notes@main
               with:
                   base-ref: ${{ steps.prev_tag.outputs.tag }}
-                  head-ref: ${{ steps.head_ref.outputs.ref }}
+                  head-ref: ${{ needs.check_version_tag.outputs.revision }}
                   instructions: .github/release-notes-instructions.md
               env:
                   COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
@@ -208,19 +255,18 @@ jobs:
             - name: Write Copilot notes to file
               if: ${{ env.RELEASE_NOTES_MODE == 'copilot' && steps.prev_tag.outputs.tag != '' }}
               shell: bash
-              run: |
-                  cat > RELEASE_NOTES.md <<'EOF'
-                  ${{ steps.ai_notes.outputs.release-notes }}
-                  EOF
+              env:
+                  NOTES: ${{ steps.ai_notes.outputs.release-notes }}
+              run: printf '%s\n' "$NOTES" > RELEASE_NOTES.md
 
-            - name: Generate GitHub release notes
+            - name: Use versioned notes or generate GitHub release notes
               if: ${{ env.RELEASE_NOTES_MODE == 'github' && steps.prev_tag.outputs.tag != '' }}
               shell: bash
               env:
                   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   OWNER: ${{ github.repository_owner }}
                   REPO: ${{ github.event.repository.name }}
-                  TARGET_COMMITISH: ${{ steps.head_ref.outputs.ref }}
+                  TARGET_COMMITISH: ${{ needs.check_version_tag.outputs.revision }}
                   PREV_TAG: ${{ steps.prev_tag.outputs.tag }}
               run: |
                   python - <<'PY'
@@ -228,6 +274,14 @@ jobs:
                   import os
                   import pathlib
                   import urllib.request
+
+                  notes_path = pathlib.Path(".github/release-notes") / (os.environ["VERSION"] + ".md")
+                  if notes_path.is_file():
+                      text = notes_path.read_text(encoding="utf-8").strip()
+                      if not text:
+                          raise SystemExit(f"Empty release notes in {notes_path}")
+                      pathlib.Path("RELEASE_NOTES.md").write_text(text + "\n", encoding="utf-8")
+                      raise SystemExit(0)
 
                   payload = {
                       "tag_name": os.environ["VERSION"],
@@ -267,30 +321,6 @@ jobs:
               if: ${{ steps.prev_tag.outputs.tag == '' }}
               run: echo "Initial release." > RELEASE_NOTES.md
 
-            - name: Build source distribution and wheel
-              run: python -m build
-
-            - name: Verify built wheel metadata
-              shell: bash
-              run: |
-                  python - <<'PY'
-                  import glob
-                  import os
-                  import subprocess
-                  import sys
-                  from importlib.metadata import version
-
-                  wheels = glob.glob("dist/*.whl")
-                  if len(wheels) != 1:
-                      raise SystemExit(f"Expected exactly one wheel in dist/, found {len(wheels)}: {wheels}")
-
-                  subprocess.check_call([sys.executable, "-m", "pip", "install", "--no-deps", wheels[0]])
-                  installed_version = version(os.environ["PACKAGE_NAME"])
-                  expected_version = os.environ["VERSION"]
-                  if installed_version != expected_version:
-                      raise SystemExit(f"Wheel metadata version {installed_version!r} does not match expected version {expected_version!r}")
-                  PY
-
             - name: Upload dry-run artifacts
               if: ${{ env.DRY_RUN == 'true' }}
               uses: actions/upload-artifact@v7
@@ -309,6 +339,17 @@ jobs:
                   echo "GITHUB_SHA=${GITHUB_SHA}"
                   echo "RELEASE_NOTES_MODE=${RELEASE_NOTES_MODE}"
                   echo "PREVIOUS_TAG=${{ steps.prev_tag.outputs.tag }}"
+
+            - name: Create annotated version tag
+              if: ${{ env.DRY_RUN != 'true' }}
+              shell: bash
+              env:
+                  REVISION: ${{ needs.check_version_tag.outputs.revision }}
+              run: |
+                  git config user.name "github-actions[bot]"
+                  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                  git tag -a "$VERSION" -m "Release $VERSION" "$REVISION"
+                  git push origin "refs/tags/$VERSION"
 
             - name: Create GitHub Release and upload artifacts
               if: ${{ env.DRY_RUN != 'true' }}

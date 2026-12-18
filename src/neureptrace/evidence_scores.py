@@ -13,6 +13,13 @@ from neureptrace.observations import stable_hash
 from neureptrace.results import SUMMARY_GROUP_COLUMNS
 
 CONDITION = ["decoder", "backend", "emission_mode", "mode", "split_id", "seed", "label_shuffle_control"]
+# Fit-specific hashes, calibration parameters and tuned values can change on a
+# refit. Declared analysis choices must stay fixed for a given condition.
+ANALYSIS_SETTINGS = tuple(
+    name
+    for name in (*SUMMARY_GROUP_COLUMNS, "label_column", "task", "normalization", "protocol", "shots", "calibration")
+    if name not in CONDITION
+)
 TRIAL = ["subject", "session", "sample_index"]
 KEY = [*TRIAL, "time"]
 SUPPORT = ["window_start", "window_stop"]
@@ -77,7 +84,7 @@ def _validated(frame):
         frame[SUPPORT] = np.nan
     # Fold-local hashes can legitimately vary. Explicit analysis settings
     # such as input features must still describe one pipeline per condition.
-    extra = [c for c in (*SUMMARY_GROUP_COLUMNS, "label_column", "task", "normalization") if c in frame and c not in CONDITION]
+    extra = [c for c in ANALYSIS_SETTINGS if c in frame]
     if extra and (frame.groupby(CONDITION)[extra].nunique(dropna=False) > 1).any().any():
         raise ValueError("Mixed analysis settings within a decoder condition. Supply one configuration per condition.")
     if frame.duplicated([*CONDITION, *KEY]).any():
@@ -91,6 +98,16 @@ def _validated(frame):
     if (frame.groupby([*CONDITION, "subject", "fold", "time"])[["model_hash", "preprocessing_hash"]].nunique() > 1).any().any():
         raise ValueError("Mixed model/preprocessing hashes within a held-out fold and time.")
     return frame, probs, classes
+
+
+def _analysis_settings(frame):
+    """Record the already checked, constant settings for one decoder condition."""
+    settings = {}
+    for name in ANALYSIS_SETTINGS:
+        if name in frame:
+            value = frame[name].iloc[0]
+            settings[name] = None if pd.isna(value) or value == "" else str(value)
+    return settings
 
 
 def _matched(left, right):
@@ -188,7 +205,12 @@ def score_evidence(
         if len(reference[CONDITION].drop_duplicates()) != 1:
             raise ValueError("Supply a single matched reference condition.")
         reference = reference.sort_values(KEY, ignore_index=True)
-        comparison = dict(kind="matched", condition=reference[CONDITION].iloc[0].to_dict(), train_times=reference.groupby("time").train_time.first().tolist())
+        comparison = dict(
+            kind="matched",
+            condition=reference[CONDITION].iloc[0].to_dict(),
+            train_times=reference.groupby("time").train_time.first().tolist(),
+            settings=_analysis_settings(reference),
+        )
         q, clipped = _probabilities(reference[probs].to_numpy(), floor)
     else:
         fixed = np.full(k, 1 / k) if prior is None else np.asarray(prior, dtype=float)
@@ -233,7 +255,9 @@ def score_evidence(
         condition = dict(zip(CONDITION, key, strict=True))
         p, clipped = _probabilities(part[probs].to_numpy(), floor)
         train_times = part.groupby("time").train_time.first().tolist()
-        audit["conditions"].append(dict(**condition, n_forecasts=len(part), clipped=clipped, train_times=train_times))
+        audit["conditions"].append(
+            dict(**condition, n_forecasts=len(part), clipped=clipped, train_times=train_times, settings=_analysis_settings(part))
+        )
         trace = _score_trials(part, p, q, groups)
         trace = trace.merge(grid, on="time", how="left", validate="many_to_one").assign(**condition)
         traces.append(trace)

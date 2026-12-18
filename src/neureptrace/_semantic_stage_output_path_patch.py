@@ -10,6 +10,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from neureptrace._csv import read_identifier_csv
+
 _OUTPUT_PATCH_MARKER = "_neureptrace_semantic_stage_output_path_patch_installed"
 _SEQUENCE_KEY_PATCH_MARKER = "_neureptrace_semantic_stage_sequence_key_patch_installed"
 _STATE_NAME_PATCH_MARKER = "_neureptrace_semantic_stage_state_name_patch_installed"
@@ -73,7 +75,7 @@ def _state_trace_subject_fallbacks(
     missing_subjects: list[bool] = []
     fallback_subjects: list[str] = []
     for csv_path in paths:
-        frame = pd.read_csv(csv_path)
+        frame = read_identifier_csv(csv_path)
         fallback_subjects.extend([csv_path.stem] * len(frame))
         if "subject" not in frame.columns:
             missing_subjects.extend([False] * len(frame))

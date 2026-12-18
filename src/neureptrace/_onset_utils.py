@@ -8,6 +8,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from neureptrace.observations import _probability_array
+
 from neureptrace._onset_constants import GROUP_COLUMNS
 from neureptrace.temporal_model import _normalize_probabilities, probability_columns
 
@@ -97,7 +99,7 @@ def score_values(frame: pd.DataFrame, score_column: str) -> pd.Series:
     if score_column in frame.columns:
         return pd.to_numeric(frame[score_column], errors="coerce")
     prob_columns = probability_columns(frame)
-    probabilities = _normalize_probabilities(frame[prob_columns].to_numpy(dtype=float))
+    probabilities = _normalize_probabilities(_probability_array(frame[prob_columns].to_numpy()))
     if score_column == "confidence":
         return pd.Series(probabilities.max(axis=1), index=frame.index)
     if score_column == "probability_true_class" and "true_label" in frame.columns:
@@ -138,7 +140,7 @@ def ensure_prediction_columns(frame: pd.DataFrame) -> pd.DataFrame:
     if "predicted_label" in frame.columns and "predicted_class" in frame.columns:
         return frame
     prob_columns = probability_columns(frame)
-    probabilities = _normalize_probabilities(frame[prob_columns].to_numpy(dtype=float))
+    probabilities = _normalize_probabilities(_probability_array(frame[prob_columns].to_numpy()))
     probability_labels = np.asarray(_probability_label_values(prob_columns), dtype=int)
     predicted_labels = probability_labels[probabilities.argmax(axis=1)]
     if "predicted_label" in frame.columns:

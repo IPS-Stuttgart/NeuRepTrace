@@ -147,8 +147,9 @@ def _sequence_key_columns(frame: pd.DataFrame) -> list[str]:
     subject_column = _subject_key_column(frame)
     if subject_column is not None:
         keys.append(subject_column)
-    if "fold" in frame.columns and "fold" not in keys:
-        keys.append("fold")
+    for column in ("session", "run", "fold"):
+        if column in frame.columns and column not in keys and _has_nonempty_values(frame[column]):
+            keys.append(column)
     if "sample_index" in frame.columns:
         keys.append("sample_index")
     elif "sequence_id" in frame.columns:
@@ -159,9 +160,8 @@ def _sequence_key_columns(frame: pd.DataFrame) -> list[str]:
 
 
 def _target_subject_values(base: pd.DataFrame, key_columns: list[str]) -> np.ndarray:
-    subject_column = _subject_key_column(base)
-    if subject_column is not None:
-        return base[subject_column].astype(str).to_numpy()
+    # The chosen target is already an index level. Re-selecting from the
+    # remaining columns can incorrectly substitute a group for the subject.
     for column in TARGET_GROUP_COLUMNS:
         if column in key_columns:
             return base.index.get_level_values(column).astype(str).to_numpy()
@@ -863,7 +863,9 @@ def run_response_window_ensemble(
             ece_bins=ece_bins,
         )
     else:
-        observations = read_probability_observations(observation_csvs).copy()
+        # Leave unresolved subjects visible so target selection can check for
+        # partial keys and use session or fold when the column is wholly empty.
+        observations = read_probability_observations(observation_csvs, fill_missing_subjects=False).copy()
     if mode == "decoder_source_oof_nonnegative":
         ensembled = _decoder_source_oof_response_window_rows(
             observations,

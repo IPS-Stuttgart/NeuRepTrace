@@ -9,6 +9,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from neureptrace._csv import read_identifier_csv
+
 _PATCH_MARKER = "_neureptrace_semantic_stage_reader_missing_group_patch_installed"
 
 
@@ -28,7 +30,7 @@ def install() -> None:
 
         frames: list[pd.DataFrame] = []
         for csv_path in csv_paths:
-            frame = pd.read_csv(csv_path)
+            frame = read_identifier_csv(csv_path)
             missing = [
                 column
                 for column in ("time", "viterbi_class")

@@ -13,8 +13,6 @@ from neureptrace._object_label_utils import label_accuracy, label_counts, values
 
 _INSTALLED = False
 _ORIGINAL_LABEL_VECTOR = None
-_ORIGINAL_CLASS_SCORE_MATRIX = None
-_ORIGINAL_AS_CLASS_SCORE_MATRIX = None
 _ORIGINAL_FEATURE_MATRIX = None
 
 
@@ -191,31 +189,14 @@ def _feature_matrix(features: Sequence[Sequence[float]] | np.ndarray, *, name: s
     return _ORIGINAL_FEATURE_MATRIX(materialized, name=name)
 
 
-def _class_score_feature_matrix(features: Sequence[Sequence[float]] | np.ndarray) -> np.ndarray:
-    materialized = _materialize_feature_input(features)
-    if _features_contain_boolean(materialized):
-        raise ValueError("features must contain numeric, non-boolean values.")
-    if _features_contain_complex(materialized):
-        raise ValueError("features must contain real-valued features, not complex values.")
-    try:
-        matrix = np.asarray(materialized, dtype=float)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("features must be a two-dimensional numeric feature matrix.") from exc
-    if matrix.ndim != 2:
-        raise ValueError("features must be a two-dimensional feature matrix.")
-    if not np.all(np.isfinite(matrix)):
-        raise ValueError("features must contain only finite values.")
-    return matrix
-
-
 def install() -> None:
     """Install the composite-label-safe windowed decoding patch."""
 
-    global _INSTALLED, _ORIGINAL_LABEL_VECTOR, _ORIGINAL_CLASS_SCORE_MATRIX, _ORIGINAL_AS_CLASS_SCORE_MATRIX, _ORIGINAL_FEATURE_MATRIX
+    global _INSTALLED, _ORIGINAL_LABEL_VECTOR, _ORIGINAL_FEATURE_MATRIX
     if _INSTALLED:
         return
 
-    from neureptrace.decoding import class_scores, transfer, windowed
+    from neureptrace.decoding import transfer, windowed
 
     _ORIGINAL_LABEL_VECTOR = windowed._label_vector
     _ORIGINAL_FEATURE_MATRIX = windowed._feature_matrix
@@ -228,8 +209,6 @@ def install() -> None:
     original_permutation_score_curves = windowed.permutation_score_curves
     original_permutation_p_from_accuracy = windowed.permutation_p_from_accuracy
     original_cross_validate_feature_decoding = transfer.cross_validate_feature_decoding
-    _ORIGINAL_CLASS_SCORE_MATRIX = class_scores.class_score_matrix
-    _ORIGINAL_AS_CLASS_SCORE_MATRIX = class_scores.as_class_score_matrix
 
     def predict_window_model(model_bundle: Any, features: Sequence[Sequence[float]] | np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         transformed_features = windowed.transform_window_features(model_bundle, features)
@@ -349,35 +328,6 @@ def install() -> None:
         )
         return replace(result, accuracy=label_accuracy(normalized_labels, result.predictions))
 
-    def as_class_score_matrix(
-        raw_scores: Sequence[Sequence[float]] | Sequence[float] | np.ndarray,
-        classes: Sequence | np.ndarray,
-        *,
-        n_samples: int,
-    ) -> np.ndarray | None:
-        materialized = _materialize_feature_input(raw_scores)
-        if _features_contain_complex(materialized):
-            raise ValueError("raw_scores must contain real-valued scores, not complex values.")
-        return _ORIGINAL_AS_CLASS_SCORE_MATRIX(materialized, classes, n_samples=n_samples)
-
-    def class_score_matrix(
-        model: Any,
-        features: Sequence[Sequence[float]] | np.ndarray,
-        *,
-        classes: Sequence | np.ndarray | None = None,
-        fallback_labels: Sequence | np.ndarray | None = None,
-        score_methods: Sequence[str] = ("decision_function", "predict_proba"),
-        predict_fallback: bool = False,
-    ) -> tuple[np.ndarray | None, np.ndarray | None]:
-        return _ORIGINAL_CLASS_SCORE_MATRIX(
-            model,
-            _class_score_feature_matrix(features),
-            classes=classes,
-            fallback_labels=fallback_labels,
-            score_methods=score_methods,
-            predict_fallback=predict_fallback,
-        )
-
     predict_window_model.__name__ = original_predict_window_model.__name__
     predict_window_model.__doc__ = original_predict_window_model.__doc__
     score_windowed_decoding.__name__ = original_score_windowed_decoding.__name__
@@ -388,10 +338,6 @@ def install() -> None:
     permutation_p_from_accuracy.__doc__ = original_permutation_p_from_accuracy.__doc__
     cross_validate_feature_decoding.__name__ = original_cross_validate_feature_decoding.__name__
     cross_validate_feature_decoding.__doc__ = original_cross_validate_feature_decoding.__doc__
-    as_class_score_matrix.__name__ = _ORIGINAL_AS_CLASS_SCORE_MATRIX.__name__
-    as_class_score_matrix.__doc__ = _ORIGINAL_AS_CLASS_SCORE_MATRIX.__doc__
-    class_score_matrix.__name__ = _ORIGINAL_CLASS_SCORE_MATRIX.__name__
-    class_score_matrix.__doc__ = _ORIGINAL_CLASS_SCORE_MATRIX.__doc__
     windowed.predict_window_model = predict_window_model
     windowed.score_windowed_decoding = score_windowed_decoding
     windowed.permutation_score_curves = permutation_score_curves
@@ -399,6 +345,4 @@ def install() -> None:
     transfer.predict_window_model = predict_window_model
     transfer.score_windowed_decoding = score_windowed_decoding
     transfer.cross_validate_feature_decoding = cross_validate_feature_decoding
-    class_scores.as_class_score_matrix = as_class_score_matrix
-    class_scores.class_score_matrix = class_score_matrix
     _INSTALLED = True

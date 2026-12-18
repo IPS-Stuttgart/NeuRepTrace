@@ -397,7 +397,7 @@ def test_response_window_uniform_probability_mean_uses_arithmetic_average(tmp_pa
         combine="probability_mean",
     )
 
-    row = ensembled.loc[(ensembled["subject"] == "sub-01") & (ensembled["sample_index"] == 0)].iloc[0]
+    row = ensembled.loc[(ensembled["subject"] == "sub-01") & (ensembled["sample_index"] == "0")].iloc[0]
     assert row["response_window_combine"] == "probability_mean"
     assert row["response_window_actual_times"] == "0.088|0.184"
     np.testing.assert_allclose(

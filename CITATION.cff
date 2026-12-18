@@ -2,6 +2,7 @@ cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: "NeuRepTrace: Probabilistic Tracing of Neural Representations over Time"
 type: software
+version: "0.9.0"
 authors:
   - family-names: "Pfaff"
     given-names: "Florian"
@@ -10,7 +11,7 @@ authors:
 repository-code: "https://github.com/IPS-Stuttgart/NeuRepTrace"
 license: "MIT"
 abstract: >
-  NeuRepTrace is an early-stage Python toolkit for benchmarking calibrated,
+  NeuRepTrace is a Python toolkit for benchmarking probabilistic,
   time-resolved decoders on M/EEG data. It turns classifier outputs from
   non-invasive neural recordings into probability traces that are useful for
   studying representational dynamics, planning, and replay-like sequences.
@@ -23,6 +24,7 @@ keywords:
   - Python
 preferred-citation:
   type: software
+  version: "0.9.0"
   title: "NeuRepTrace: Probabilistic Tracing of Neural Representations over Time"
   authors:
     - family-names: "Pfaff"

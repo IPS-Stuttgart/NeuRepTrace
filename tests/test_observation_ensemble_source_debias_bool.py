@@ -5,8 +5,7 @@ import pandas as pd
 import pytest
 from pandas.testing import assert_frame_equal
 
-from neureptrace._observation_ensemble_source_debias_bool_patch import normalize_source_baseline_debiasing
-from neureptrace.observation_ensemble import ensemble_probability_observations
+from neureptrace.observation_ensemble import ensemble_probability_observations, normalize_source_baseline_debiasing
 
 
 def _source_observations() -> pd.DataFrame:

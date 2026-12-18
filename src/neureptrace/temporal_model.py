@@ -3,11 +3,14 @@ from __future__ import annotations
 import argparse
 import glob
 from collections.abc import Sequence
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+from neureptrace._csv import read_identifier_csv
+from neureptrace.observation_schema import _missing_sequence_identifiers
 from neureptrace.results import SUMMARY_GROUP_COLUMNS
 
 EPSILON = 1e-12
@@ -109,13 +112,25 @@ def _validate_probability_matrix(probabilities: np.ndarray) -> np.ndarray:
 def _validate_integer(value: int | str, *, name: str, minimum: int | None = None) -> int:
     if isinstance(value, (bool, np.bool_)):
         raise ValueError(f"{name} must be an integer.")
-    try:
-        numeric = float(value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"{name} must be an integer.") from exc
-    if not np.isfinite(numeric) or numeric % 1.0 != 0.0:
-        raise ValueError(f"{name} must be an integer.")
-    parsed = int(numeric)
+    if isinstance(value, (int, np.integer)):
+        parsed = int(value)
+    elif isinstance(value, str):
+        # Parsing through float would silently round large or near-integral values.
+        try:
+            numeric = Decimal(value.strip())
+        except (InvalidOperation, ValueError) as exc:
+            raise ValueError(f"{name} must be an integer.") from exc
+        if not numeric.is_finite() or numeric != numeric.to_integral_value():
+            raise ValueError(f"{name} must be an integer.")
+        parsed = int(numeric)
+    else:
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{name} must be an integer.") from exc
+        if not np.isfinite(numeric) or not numeric.is_integer():
+            raise ValueError(f"{name} must be an integer.")
+        parsed = int(numeric)
     if minimum is not None and parsed < minimum:
         raise ValueError(f"{name} must be at least {minimum}.")
     return parsed
@@ -156,17 +171,22 @@ def _validate_stay_probability(value: float | str) -> float:
     return probability
 
 
-def read_probability_observations(csv_paths: list[Path]) -> pd.DataFrame:
-    """Read held-out probability observation CSVs emitted by NeuRepTrace."""
+def read_probability_observations(csv_paths: list[Path], *, fill_missing_subjects: bool = True) -> pd.DataFrame:
+    """Read held-out forecasts, optionally filling unresolved subjects from each filename."""
     if not csv_paths:
         raise ValueError("At least one observation CSV path is required.")
 
     frames = []
-    for csv_path in csv_paths:
-        frame = pd.read_csv(csv_path)
+    for path in csv_paths:
+        csv_path = Path(path)
+        frame = read_identifier_csv(csv_path)
         missing = [column for column in ("time",) if column not in frame.columns]
         if missing:
             raise ValueError(f"{csv_path} is missing required columns: {missing}")
+        if pd.api.types.is_bool_dtype(frame["time"]) or (
+            pd.api.types.is_object_dtype(frame["time"]) and any(isinstance(value, (bool, np.bool_)) for value in frame["time"])
+        ):
+            raise ValueError(f"{csv_path} time values must be numeric, not boolean.")
         try:
             frame["time"] = pd.to_numeric(frame["time"])
         except (TypeError, ValueError) as exc:
@@ -179,18 +199,23 @@ def read_probability_observations(csv_paths: list[Path]) -> pd.DataFrame:
             if "sample_index" not in frame.columns:
                 raise ValueError(f"{csv_path} is missing 'sequence_id' or 'sample_index'.")
             frame["sequence_id"] = frame["sample_index"]
+        missing_ids = _missing_sequence_identifiers(frame["sequence_id"])
+        if missing_ids.any():
+            rows = frame.index[missing_ids].tolist()[:5]
+            raise ValueError(f"{csv_path}: sequence_id contains missing or blank values at row(s) {rows}.")
         if "subject" not in frame.columns:
             frame["subject"] = csv_path.stem
         else:
             frame["subject"] = frame["subject"].astype(object)
-            subject_tokens = frame["subject"].astype(str).str.strip().str.lower()
-            missing_subject = frame["subject"].isna() | subject_tokens.isin({"", "nan", "none", "nat"})
+            missing_subject = _missing_subjects(frame["subject"])
             for fallback_column in ("group", "outer_test_groups"):
-                if fallback_column not in frame.columns or not bool(missing_subject.any()):
-                    continue
-                frame.loc[missing_subject, "subject"] = frame.loc[missing_subject, fallback_column]
-                subject_tokens = frame["subject"].astype(str).str.strip().str.lower()
-                missing_subject = frame["subject"].isna() | subject_tokens.isin({"", "nan", "none", "nat"})
+                if not missing_subject.any():
+                    break
+                if fallback_column in frame:
+                    frame.loc[missing_subject, "subject"] = frame.loc[missing_subject, fallback_column]
+                    missing_subject = _missing_subjects(frame["subject"])
+            if fill_missing_subjects:
+                frame.loc[missing_subject, "subject"] = csv_path.stem
         if "decoder" not in frame.columns:
             frame["decoder"] = "decoder"
         if "emission_mode" not in frame.columns:
@@ -210,6 +235,11 @@ def read_probability_observations(csv_paths: list[Path]) -> pd.DataFrame:
         frame["source_path"] = frame["source_path"].astype(str)
         frames.append(frame)
     return pd.concat(frames, ignore_index=True)
+
+
+def _missing_subjects(subjects: pd.Series) -> pd.Series:
+    tokens = subjects.astype("string").str.strip().str.lower()
+    return subjects.isna() | tokens.isin({"", "nan", "none", "nat"})
 
 
 def _normalize_probabilities(probabilities: np.ndarray) -> np.ndarray:

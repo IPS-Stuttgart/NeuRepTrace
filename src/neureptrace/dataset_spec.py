@@ -18,6 +18,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from neureptrace._csv import read_metadata_csv
+
 SUPPORTED_SCHEMA_VERSION = "neureptrace.dataset.v1"
 SUPPORTED_LOADERS = {"mne_epochs", "matlab_fieldtrip", "csv_feature_matrix"}
 _SUBJECT_RANGE_RE = re.compile(r"^(-?\d+)\s*-\s*(-?\d+)$")
@@ -465,7 +467,7 @@ def _load_matlab_fieldtrip(resolved: ResolvedSplit, split: SplitSpec, labels: La
     times = _first_time_axis(_mat_field(container, split.time_key))
     labels_array = None if split.label_key is None else _normalize_labels(_optional_mat_field(container, split.label_key), split, labels)
     channels = () if split.channel_key is None else _string_tuple(_optional_mat_field(container, split.channel_key))
-    metadata = pd.read_csv(resolved.metadata_path) if resolved.metadata_path is not None and resolved.metadata_path.is_file() else None
+    metadata = read_metadata_csv(resolved.metadata_path, identifier_columns=_declared_ids(resolved)) if resolved.metadata_path is not None and resolved.metadata_path.is_file() else None
     return TrialDataset(
         data=data,
         times=times,
@@ -476,6 +478,10 @@ def _load_matlab_fieldtrip(resolved: ResolvedSplit, split: SplitSpec, labels: La
         split=resolved.split,
         source_path=resolved.data_path,
     )
+
+
+def _declared_ids(resolved: ResolvedSplit) -> tuple[str, ...]:
+    return tuple(name for name in (resolved.label_column, resolved.group_column) if name)
 
 
 def _csv_metadata_columns(resolved: ResolvedSplit, frame: pd.DataFrame) -> list[str]:
@@ -489,10 +495,10 @@ def _csv_metadata_columns(resolved: ResolvedSplit, frame: pd.DataFrame) -> list[
 def _load_csv_feature_matrix(resolved: ResolvedSplit) -> TrialDataset:
     if not resolved.data_path.is_file():
         raise FileNotFoundError(f"Feature CSV not found: {resolved.data_path}")
-    frame = pd.read_csv(resolved.data_path)
+    frame = read_metadata_csv(resolved.data_path, identifier_columns=_declared_ids(resolved))
     inline_metadata_columns = _csv_metadata_columns(resolved, frame)
     if resolved.metadata_path is not None and resolved.metadata_path.is_file():
-        metadata = pd.read_csv(resolved.metadata_path)
+        metadata = read_metadata_csv(resolved.metadata_path, identifier_columns=_declared_ids(resolved))
     elif inline_metadata_columns:
         metadata = frame.loc[:, inline_metadata_columns].copy()
     else:

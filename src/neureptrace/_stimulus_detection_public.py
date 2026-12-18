@@ -9,6 +9,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from neureptrace._csv import read_identifier_csv
+
 _LEGACY_PATH = Path(__file__).with_name("stimulus_detection.py")
 _SPEC = importlib.util.spec_from_file_location("neureptrace._stimulus_detection_legacy", _LEGACY_PATH)
 if _SPEC is None or _SPEC.loader is None:  # pragma: no cover
@@ -478,7 +480,7 @@ def detect_stimulus_events_from_csvs(
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     observations = read_stimulus_probability_observations(observation_csvs)
     thresholds = (
-        pd.read_csv(thresholds_csv)
+        read_identifier_csv(thresholds_csv)
         if thresholds_csv is not None
         else fit_stimulus_detection_thresholds(
             observations,
@@ -510,7 +512,7 @@ def detect_stimulus_events_from_csvs(
         refractory=refractory,
         conflict_resolution=conflict_resolution,
     )
-    annotations = pd.read_csv(annotations_csv) if annotations_csv is not None else None
+    annotations = read_identifier_csv(annotations_csv) if annotations_csv is not None else None
     if annotations is not None:
         events = match_stimulus_annotations(events, annotations, stream_columns=stream_columns, match_tolerance=match_tolerance)
     summary = summarize_stimulus_events(

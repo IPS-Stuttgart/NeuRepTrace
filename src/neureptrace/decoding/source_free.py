@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 import numpy as np
+from neureptrace.decoding._probabilities import binary_logits, real_scores
 from sklearn.base import BaseEstimator
 from sklearn.pipeline import Pipeline
 
@@ -296,12 +297,16 @@ def _predict_source_probabilities(model: Any, features: np.ndarray, classes: np.
     if hasattr(model, "predict_proba"):
         probabilities = np.asarray(model.predict_proba(features), dtype=float)
     elif hasattr(model, "decision_function"):
-        scores = np.asarray(model.decision_function(features), dtype=float)
-        if scores.ndim == 1:
-            scores = np.column_stack([-scores, scores])
+        scores = real_scores(model.decision_function(features))
+        if scores.ndim == 1 or (scores.ndim == 2 and scores.shape[1] == 1):
+            scores = binary_logits(scores)
+        elif scores.ndim != 2:
+            raise ValueError("source_model decision_function output must be one- or two-dimensional.")
         probabilities = _softmax_rows(scores)
     else:
         raise ValueError("source_model must expose predict_proba or decision_function.")
+    if probabilities.ndim == 2 and probabilities.shape[0] != np.asarray(features).shape[0]:
+        raise ValueError("source_model probability rows must match target_features rows.")
     model_classes = _as_label_vector(getattr(model, "classes_", classes), "source_model.classes_")
     return _align_probability_columns(probabilities, model_classes=model_classes, classes=classes)
 
@@ -504,6 +509,8 @@ def _normalize_probability_rows(probabilities: np.ndarray) -> np.ndarray:
         raise ValueError("probabilities must be a two-dimensional matrix with at least two classes.")
     if not np.all(np.isfinite(probabilities)):
         raise ValueError("probabilities must be finite.")
+    if np.any(probabilities < -1e-10):
+        raise ValueError("probabilities must be non-negative.")
     probabilities = np.clip(probabilities, 0.0, None)
     row_sums = probabilities.sum(axis=1, keepdims=True)
     if np.any(row_sums <= 0.0):

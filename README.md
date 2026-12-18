@@ -14,14 +14,23 @@ comparisons. The standard installation includes a CPU logistic baseline.
 
 ## Quickstart
 
-Can a decoder distinguish two fingers on the same hand? From a source
-checkout with Python 3.11–3.14, run the [four-class simulation](examples/representation_evidence.py).
-It needs no recordings, model downloads or GPU.
+Can a decoder distinguish two fingers on the same hand? The
+[four-class simulation](examples/representation_evidence.py) runs on a CPU
+without recordings or downloaded models. Use Python 3.11–3.14 in a virtual
+environment. After downloading the wheel from
+[GitHub Releases](https://github.com/IPS-Stuttgart/NeuRepTrace/releases), run
+the following commands in the directory containing the wheel.
 
 ```bash
-python -m pip install -e .
-python examples/representation_evidence.py --condition-on-hand --permutations 9
+python -m pip install ./neureptrace-0.9.0-py3-none-any.whl
+neureptrace doctor --skip-optional
+neureptrace demo --condition-on-hand --permutations 9
 ```
+
+For a source checkout, use `python -m pip install -e .` instead of the
+wheel installation. The same commands work from any directory.
+See the [compatibility policy and migration notes](docs/compatibility.md)
+for changes to identifiers, refits and benchmark resumption.
 
 Open `results/representation_evidence/report.md`. The decoder trains on
 three participants and predicts the fourth in turn. Look for hand

@@ -9,7 +9,7 @@ from typing import Any
 import mne
 import pandas as pd
 
-from neureptrace.metadata import add_binary_label
+from neureptrace.metadata import _read_manifest_csv, _read_manifest_metadata, add_binary_label
 
 
 @dataclass(frozen=True)
@@ -84,24 +84,28 @@ def _resolve(value: str | None, base_dir: Path) -> Path | None:
     return path
 
 
-def _load_metadata_for_row(row: pd.Series, base_dir: Path) -> tuple[pd.DataFrame | None, list[str]]:
+def _load_metadata_for_row(
+    row: pd.Series, base_dir: Path, *, label_column: str | None = None, group_column: str | None = None,
+) -> tuple[pd.DataFrame | None, list[str]]:
     messages: list[str] = []
     metadata_csv = _resolve(_value(row, "metadata_csv"), base_dir)
     events_csv = _resolve(_value(row, "events_csv"), base_dir)
+    source_column = _value(row, "source_column")
+    label_column = _value(row, "label_column", label_column)
+    group_column = _value(row, "group_column", group_column)
 
     if events_csv is not None:
         if not events_csv.exists():
             return None, [f"events_csv does not exist: {events_csv}"]
-        source_column = _value(row, "source_column")
         positive_pattern = _value(row, "positive_pattern")
-        label_column = _value(row, "label_column", "condition") or "condition"
+        label_column = label_column or "condition"
         if source_column is None:
             messages.append("events_csv is set but source_column is missing")
         if positive_pattern is None:
             messages.append("events_csv is set but positive_pattern is missing")
         if messages:
             return None, messages
-        events = pd.read_csv(events_csv)
+        events = _read_manifest_metadata(events_csv, source_column=source_column, label_column=label_column, group_column=group_column)
         try:
             metadata = add_binary_label(
                 events,
@@ -120,7 +124,7 @@ def _load_metadata_for_row(row: pd.Series, base_dir: Path) -> tuple[pd.DataFrame
     if metadata_csv is not None:
         if not metadata_csv.exists():
             return None, [f"metadata_csv does not exist: {metadata_csv}"]
-        return pd.read_csv(metadata_csv), []
+        return _read_manifest_metadata(metadata_csv, source_column=source_column, label_column=label_column, group_column=group_column), []
 
     return None, []
 
@@ -149,7 +153,7 @@ def validate_manifest(
     """Validate staged files and metadata referenced by a benchmark manifest."""
     if default_n_splits < 2:
         raise ValueError("default_n_splits must be at least 2")
-    manifest = pd.read_csv(manifest_csv)
+    manifest = _read_manifest_csv(manifest_csv)
     required = {"subject", "epochs"}
     missing_columns = sorted(required.difference(manifest.columns))
     if missing_columns:
@@ -178,7 +182,7 @@ def validate_manifest(
         elif not epochs_path.exists():
             messages.append(f"epochs file does not exist: {epochs_path}")
 
-        metadata, metadata_messages = _load_metadata_for_row(row, base_dir)
+        metadata, metadata_messages = _load_metadata_for_row(row, base_dir, label_column=label_column, group_column=group_column)
         messages.extend(metadata_messages)
 
         epochs_metadata: pd.DataFrame | None = None

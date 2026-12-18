@@ -18,6 +18,10 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
+from neureptrace.decoding._probabilities import decision_weights, validated_probabilities
+from neureptrace.decoding._row_normalization_validation import feature_matrix as _feature_matrix
+from neureptrace.decoding._row_normalization_validation import positive_float as _positive_float
+
 SOURCE_BAGGING_PROTOCOL = "strict_source_only_bootstrap_bagging_decoder"
 SOURCE_BAGGING_CATEGORY = "1_strict_source_only"
 DEFAULT_N_ESTIMATORS = 25
@@ -103,7 +107,7 @@ def fit_source_bagging_decoder(
     row_indices: list[np.ndarray] = []
     feature_indices: list[np.ndarray] = []
     for _ in range(cfg.n_estimators):
-        rows = _sample_rows(labels, classes=classes, cfg=cfg, rng=rng)
+        rows = _sample_rows(label_codes, classes=encoded_classes, cfg=cfg, rng=rng)
         feats = _sample_features(source.shape[1], cfg=cfg, rng=rng)
         model = clone(template)
         model.fit(source[rows][:, feats], label_codes[rows])
@@ -195,20 +199,35 @@ def _default_estimator(cfg: SourceBaggingConfig) -> BaseEstimator:
     return make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000, class_weight="balanced", random_state=cfg.random_state))
 
 
-def _sample_rows(labels: np.ndarray, *, classes: np.ndarray, cfg: SourceBaggingConfig, rng: np.random.Generator) -> np.ndarray:
+def _sample_rows(label_codes: np.ndarray, *, classes: np.ndarray, cfg: SourceBaggingConfig, rng: np.random.Generator) -> np.ndarray:
+    """Sample dense class codes so missing classes can be restored without duplicate rows."""
     if cfg.class_balanced:
         rows = []
-        for class_label in classes.tolist():
-            class_rows = np.flatnonzero(_label_equal_mask(labels, class_label))
+        for code in classes:
+            class_rows = np.flatnonzero(label_codes == code)
             n_take = max(1, int(round(class_rows.size * cfg.sample_fraction)))
             rows.append(rng.choice(class_rows, size=n_take, replace=cfg.bootstrap_rows))
         return rng.permutation(np.concatenate(rows)).astype(int, copy=False)
-    n_take = max(classes.shape[0], int(round(labels.shape[0] * cfg.sample_fraction)))
-    rows = rng.choice(labels.shape[0], size=n_take, replace=cfg.bootstrap_rows).astype(int, copy=False)
-    if _unique_label_count(labels[rows]) < classes.shape[0]:
-        forced = [int(rng.choice(np.flatnonzero(_label_equal_mask(labels, class_label)))) for class_label in classes.tolist()]
-        rows[: len(forced)] = forced
-        rng.shuffle(rows)
+
+    n_take = max(classes.size, int(round(label_codes.size * cfg.sample_fraction)))
+    rows = rng.choice(label_codes.size, size=n_take, replace=cfg.bootstrap_rows).astype(int, copy=False)
+    counts = np.bincount(label_codes[rows], minlength=classes.size)
+    missing = np.flatnonzero(counts == 0)
+    if cfg.bootstrap_rows:
+        if missing.size:
+            rows[: classes.size] = [rng.choice(np.flatnonzero(label_codes == code)) for code in classes]
+            rng.shuffle(rows)
+        return rows
+
+    # n_take >= n_classes, so each missing class has an overrepresented donor.
+    # A row drawn from a missing class cannot already be in the sample.
+    for code in missing:
+        sampled_codes = label_codes[rows]
+        position = rng.choice(np.flatnonzero(counts[sampled_codes] > 1))
+        counts[sampled_codes[position]] -= 1
+        rows[position] = rng.choice(np.flatnonzero(label_codes == code))
+        counts[code] = 1
+    rng.shuffle(rows)
     return rows
 
 
@@ -221,21 +240,23 @@ def _sample_features(n_features: int, *, cfg: SourceBaggingConfig, rng: np.rando
 
 
 def _aligned_probabilities(model: BaseEstimator, features: np.ndarray, *, classes: np.ndarray, epsilon: float) -> np.ndarray:
-    if hasattr(model, "predict_proba"):
-        raw = np.asarray(model.predict_proba(features), dtype=float)
-        model_classes = np.asarray(getattr(model, "classes_", classes), dtype=object)
-        aligned = np.full((features.shape[0], classes.shape[0]), float(epsilon), dtype=float)
+    if hasattr(model, "predict_proba") or hasattr(model, "decision_function"):
+        if hasattr(model, "predict_proba"):
+            model_classes = np.asarray(getattr(model, "classes_", classes), dtype=object)
+            raw = validated_probabilities(model.predict_proba(features), features, model_classes)
+        else:
+            raw, model_classes = decision_weights(model, features, classes)
+        aligned = np.full((raw.shape[0], classes.shape[0]), float(epsilon), dtype=float)
         for column, class_label in enumerate(model_classes.tolist()):
-            class_index = _label_index_or_none(class_label, classes)
-            if class_index is not None:
-                aligned[:, class_index] = raw[:, column]
+            target_column = _label_index_or_none(class_label, classes)
+            if target_column is not None:
+                aligned[:, target_column] = raw[:, column]
         return _normalize_probability_rows(aligned, epsilon=epsilon)
-    if hasattr(model, "decision_function"):
-        scores = np.asarray(model.decision_function(features), dtype=float)
-        if scores.ndim == 1:
-            scores = np.column_stack([-scores, scores])
-        return _normalize_probability_rows(np.exp(np.clip(scores - np.max(scores, axis=1, keepdims=True), -50.0, 50.0)), epsilon=epsilon)
     predictions = np.asarray(model.predict(features), dtype=object)
+    if predictions.ndim != 1:
+        raise ValueError("source bagging estimator predictions must be one-dimensional.")
+    if predictions.shape[0] != features.shape[0]:
+        raise ValueError("source bagging estimator predictions must contain one row per test feature row.")
     output = np.full((features.shape[0], classes.shape[0]), float(epsilon), dtype=float)
     for row, label in enumerate(predictions.tolist()):
         class_index = _label_index_or_none(label, classes)
@@ -275,15 +296,6 @@ def _metadata(cfg: SourceBaggingConfig, *, n_source_rows: int, n_test_rows: int,
         "source_bagging_class_balanced": bool(cfg.class_balanced),
         "source_bagging_random_state": "" if cfg.random_state is None else int(cfg.random_state),
     }
-
-
-def _feature_matrix(values: Sequence[Sequence[float]] | np.ndarray, *, name: str) -> np.ndarray:
-    matrix = np.asarray(values, dtype=float)
-    if matrix.ndim != 2 or matrix.shape[0] < 1 or matrix.shape[1] < 1:
-        raise ValueError(f"{name} must be a non-empty two-dimensional matrix.")
-    if not np.all(np.isfinite(matrix)):
-        raise ValueError(f"{name} must contain only finite values.")
-    return matrix
 
 
 def _label_vector(values: Sequence[Any] | np.ndarray, *, expected_length: int, name: str) -> np.ndarray:
@@ -341,14 +353,6 @@ def _unique_labels(labels: np.ndarray) -> np.ndarray:
         if not any(_labels_equal(label, existing) for existing in unique):
             unique.append(label)
     return _object_array(unique)
-
-
-def _unique_label_count(labels: np.ndarray) -> int:
-    return int(_unique_labels(labels).shape[0])
-
-
-def _label_equal_mask(labels: np.ndarray, target: Any) -> np.ndarray:
-    return np.asarray([_labels_equal(label, target) for label in labels.tolist()], dtype=bool)
 
 
 def _label_index(label: Any, classes: np.ndarray, *, name: str) -> int:
@@ -437,14 +441,16 @@ def _nonnegative_int(value: int | str, *, name: str) -> int:
 
 def _integer(value: int | str, *, name: str) -> int:
     if isinstance(value, np.ndarray):
-        raise ValueError(f"{name} must be an integer.")
+        if value.ndim != 0:
+            raise ValueError(f"{name} must be an integer.")
+        value = value.item()
     if isinstance(value, np.generic):
         value = value.item()
     if isinstance(value, (bool, np.bool_, list, tuple, dict, set)):
         raise ValueError(f"{name} must be an integer.")
     try:
         parsed = float(value)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f"{name} must be an integer.") from exc
     if not np.isfinite(parsed) or parsed % 1.0 != 0.0:
         raise ValueError(f"{name} must be an integer.")
@@ -455,22 +461,4 @@ def _positive_fraction(value: float | str, *, name: str) -> float:
     parsed = _positive_float(value, name=name)
     if parsed > 1.0:
         raise ValueError(f"{name} must be in (0, 1].")
-    return parsed
-
-
-def _positive_float(value: float | str, *, name: str) -> float:
-    if isinstance(value, np.ndarray):
-        if value.ndim != 0 or np.issubdtype(value.dtype, np.bool_):
-            raise ValueError(f"{name} must be positive and finite.")
-        value = value.item()
-    if isinstance(value, np.generic):
-        value = value.item()
-    if isinstance(value, (bool, np.bool_, list, tuple, dict, set)):
-        raise ValueError(f"{name} must be positive and finite.")
-    try:
-        parsed = float(value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"{name} must be positive and finite.") from exc
-    if not np.isfinite(parsed) or parsed <= 0.0:
-        raise ValueError(f"{name} must be positive and finite.")
     return parsed

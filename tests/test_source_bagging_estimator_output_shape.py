@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from sklearn.base import BaseEstimator
 
-from neureptrace.decoding.source_bagging import fit_source_bagging_decoder
+from neureptrace.decoding.source_bagging import _aligned_probabilities, fit_source_bagging_decoder
 
 
 class _ShortProbabilityEstimator(BaseEstimator):
@@ -50,3 +50,15 @@ def test_source_bagging_rejects_estimator_outputs_with_wrong_row_count(estimator
             estimator=estimator,
             config={"n_estimators": 1, "random_state": 0},
         )
+
+
+@pytest.mark.parametrize("row", [[0.0, 0.0], [0.2, 0.6], [1.01, -0.01], [True, False], [np.nan, 0.5]])
+def test_bagging_validates_probabilities_before_alignment_or_smoothing(row):
+    class FixedEstimator:
+        classes_ = np.array([1, 0])
+
+        def predict_proba(self, features):
+            return [row]
+
+    with pytest.raises(ValueError, match="predict_proba"):
+        _aligned_probabilities(FixedEstimator(), np.zeros((1, 2)), classes=np.arange(2), epsilon=1e-12)

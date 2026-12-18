@@ -10,9 +10,10 @@ import pytest
 from neureptrace.time_transfer_decode import run_time_transfer_decode
 
 
-def _write_epochs(path: Path, *, offset: float = 0.0, n_epochs: int = 8) -> None:
+def _write_epochs(path: Path, *, offset: float = 0.0, n_epochs: int = 8, noise: float = 0.01) -> None:
     labels = np.asarray([0, 1] * (n_epochs // 2), dtype=int)
-    data = np.zeros((n_epochs, 2, 21), dtype=float)
+    # GaussianNB needs nonzero variance, including in the baseline windows.
+    data = np.random.default_rng(42).normal(scale=noise, size=(n_epochs, 2, 21))
     for index, label in enumerate(labels):
         data[index, 0, 8:13] = float(label) + offset
         data[index, 1, 8:13] = float(1 - label) - offset
@@ -65,6 +66,24 @@ def test_time_transfer_decode_writes_metrics_and_observations(tmp_path: Path):
     assert not observations.empty
     assert "prob_class_0" in observations.columns
     assert "prob_class_1" in observations.columns
+
+
+def test_time_transfer_rejects_nonfinite_gaussian_forecasts(tmp_path: Path):
+    train_path = tmp_path / "train-epo.fif"
+    test_path = tmp_path / "test-epo.fif"
+    _write_epochs(train_path, noise=0)
+    _write_epochs(test_path, noise=0)
+    path = tmp_path / "observations.csv"
+    # In a constant window GaussianNB produces 0/0. Do not silently substitute
+    # one-hot predictions or allow a partial set of observations to escape.
+    with np.errstate(divide="ignore", invalid="ignore"), pytest.raises(ValueError, match="finite"):
+        run_time_transfer_decode(
+            train_epochs_path=train_path, validation_epochs_path=test_path,
+            label_column="condition", out_path=tmp_path / "transfer.csv",
+            window_ms=50.0, step_ms=50.0, decoder="gaussian_nb",
+            emission_mode="uncalibrated", observation_out_path=path,
+        )
+    assert not path.exists()
 
 
 def test_time_transfer_decode_train_window_ensemble(tmp_path: Path):

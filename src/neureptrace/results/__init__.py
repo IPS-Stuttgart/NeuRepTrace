@@ -7,6 +7,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from neureptrace._csv import read_identifier_csv
+
 from neureptrace.metrics import expected_calibration_error
 from neureptrace.observations import probability_columns
 from neureptrace.results.tables import peak_metric_rows, summarize_metric_table
@@ -166,7 +168,17 @@ def read_time_decode_results(
 
     frames = []
     for csv_path in csv_paths:
-        frame = pd.read_csv(csv_path)
+        frame = read_identifier_csv(csv_path, identifier_columns=(subject_column,) if subject_column else ())
+        selected_column = subject_column or "subject"
+        if selected_column in frame.columns:
+            identifiers = frame[selected_column]
+            invalid = identifiers.isna() | identifiers.astype(str).str.strip().eq("")
+            if invalid.any():
+                rows = invalid[invalid].index.tolist()[:5]
+                raise ValueError(
+                    f"{csv_path} subject column '{selected_column}' must contain non-missing, "
+                    f"non-blank identifiers; bad row(s): {rows}."
+                )
         missing = [column for column in ("time", *METRIC_COLUMNS) if column not in frame.columns]
         if missing:
             raise ValueError(f"{csv_path} is missing required columns: {missing}")
@@ -199,7 +211,7 @@ def read_probability_observations(
     frames = []
     expected_probability_columns: tuple[str, ...] | None = None
     for csv_path in csv_paths:
-        frame = pd.read_csv(csv_path)
+        frame = read_identifier_csv(csv_path, identifier_columns=(subject_column,) if subject_column else ())
         prob_columns = probability_columns(frame)
         missing = [column for column in ("time", "true_label") if column not in frame.columns]
         if not prob_columns:

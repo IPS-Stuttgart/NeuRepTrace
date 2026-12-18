@@ -6,6 +6,7 @@ from typing import Any
 import numpy as np
 
 from neureptrace._object_label_utils import values_equal
+from neureptrace.decoding._probabilities import binary_logits
 from neureptrace.decoding.windowed import WindowedModelBundle, transform_window_features
 
 
@@ -170,6 +171,23 @@ def model_classes(model: Any, fallback_labels: Sequence | np.ndarray | None = No
     return _label_vector(classes)
 
 
+def _class_score_feature_matrix(features: Sequence[Sequence[float]] | np.ndarray) -> np.ndarray:
+    materialized = _materialize_score_values(features)
+    if _score_values_contain_boolean(materialized):
+        raise ValueError("features must contain numeric, non-boolean values.")
+    if _score_values_contain_complex(materialized):
+        raise ValueError("features must contain real-valued features, not complex values.")
+    try:
+        matrix = np.asarray(materialized, dtype=float)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("features must be a two-dimensional numeric feature matrix.") from exc
+    if matrix.ndim != 2:
+        raise ValueError("features must be a two-dimensional feature matrix.")
+    if not np.all(np.isfinite(matrix)):
+        raise ValueError("features must contain only finite values.")
+    return matrix
+
+
 def as_class_score_matrix(
     raw_scores: Sequence[Sequence[float]] | Sequence[float] | np.ndarray,
     classes: Sequence | np.ndarray,
@@ -190,21 +208,21 @@ def as_class_score_matrix(
     if _score_values_contain_boolean(raw_scores):
         raise ValueError("raw_scores must contain numeric score values, not boolean flags.")
     scores = np.asarray(raw_scores, dtype=float)
+    if not np.all(np.isfinite(scores)):
+        raise ValueError("raw_scores must contain only finite values.")
     if scores.ndim == 1:
         if scores.shape[0] != n_samples or classes.size != 2:
             return None
-        matrix = np.column_stack((-scores, scores))
+        matrix = binary_logits(scores)
     elif scores.ndim != 2 or scores.shape[0] != n_samples:
         return None
     elif scores.shape[1] == classes.size:
         matrix = scores
     elif scores.shape[1] == 1 and classes.size == 2:
         column = scores[:, 0]
-        matrix = np.column_stack((-column, column))
+        matrix = binary_logits(column)
     else:
         return None
-    if not np.all(np.isfinite(matrix)):
-        raise ValueError("raw_scores must contain only finite values.")
     return matrix
 
 
@@ -238,9 +256,7 @@ def class_score_matrix(
     one-hot prediction score matrix when a classifier has no scoring API.
     """
 
-    features = np.asarray(features, dtype=float)
-    if features.ndim != 2:
-        raise ValueError("features must be a two-dimensional feature matrix.")
+    features = _class_score_feature_matrix(features)
 
     class_order = _label_vector(classes) if classes is not None else model_classes(model, fallback_labels=fallback_labels)
     if class_order is None or class_order.size == 0:
