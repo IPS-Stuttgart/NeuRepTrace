@@ -12,6 +12,8 @@ matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
 import pandas as pd
+
+from neureptrace._csv import read_identifier_csv
 from pandas.errors import EmptyDataError
 
 from neureptrace.benchmark import run_benchmark_manifest
@@ -163,7 +165,7 @@ def prepare_temporal_state_manifest(
     """Prepare a task manifest with runner-local data paths and decoder rows."""
     max_subjects = _optional_positive_int(max_subjects, name="max_subjects")
     expected_subjects = _optional_positive_int(expected_subjects, name="expected_subjects")
-    manifest = pd.read_csv(source_manifest)
+    manifest = read_identifier_csv(source_manifest)
     if "subject" not in manifest.columns:
         raise ValueError(f"{source_manifest} is missing a subject column.")
 
@@ -211,7 +213,7 @@ def _read_optional_csv(path: Path) -> pd.DataFrame:
     if not path.exists() or path.stat().st_size == 0:
         return pd.DataFrame()
     try:
-        return pd.read_csv(path)
+        return read_identifier_csv(path)
     except EmptyDataError:
         return pd.DataFrame()
 

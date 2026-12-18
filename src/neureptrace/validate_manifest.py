@@ -9,6 +9,8 @@ from typing import Any
 import mne
 import pandas as pd
 
+from neureptrace._csv import read_identifier_csv, read_metadata_csv
+
 from neureptrace.metadata import add_binary_label
 
 
@@ -101,7 +103,7 @@ def _load_metadata_for_row(row: pd.Series, base_dir: Path) -> tuple[pd.DataFrame
             messages.append("events_csv is set but positive_pattern is missing")
         if messages:
             return None, messages
-        events = pd.read_csv(events_csv)
+        events = read_metadata_csv(events_csv)
         try:
             metadata = add_binary_label(
                 events,
@@ -120,7 +122,7 @@ def _load_metadata_for_row(row: pd.Series, base_dir: Path) -> tuple[pd.DataFrame
     if metadata_csv is not None:
         if not metadata_csv.exists():
             return None, [f"metadata_csv does not exist: {metadata_csv}"]
-        return pd.read_csv(metadata_csv), []
+        return read_metadata_csv(metadata_csv), []
 
     return None, []
 
@@ -149,7 +151,7 @@ def validate_manifest(
     """Validate staged files and metadata referenced by a benchmark manifest."""
     if default_n_splits < 2:
         raise ValueError("default_n_splits must be at least 2")
-    manifest = pd.read_csv(manifest_csv)
+    manifest = read_identifier_csv(manifest_csv)
     required = {"subject", "epochs"}
     missing_columns = sorted(required.difference(manifest.columns))
     if missing_columns:

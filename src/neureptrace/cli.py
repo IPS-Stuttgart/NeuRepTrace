@@ -34,6 +34,7 @@ COMMAND_MODULES = {
     "dataset-spec": "neureptrace.datasets.spec",
     "decode-from-config": "neureptrace.decode_from_config",
     "dataset-manifest": "neureptrace.dataset_manifest",
+    "demo": "neureptrace.demo",
     "doctor": "neureptrace.doctor",
     "emission-compare": "neureptrace.emission_compare",
     "env": "neureptrace.doctor",
@@ -88,6 +89,19 @@ COMMAND_MODULES = {
 }
 
 
+# The compatibility commitment follows the implementation, including its
+# existing spellings. Newly added commands stay experimental until reviewed.
+STABLE_COMMANDS = frozenset({
+    "benchmark", "check", "dataset", "dataset-config", "demo", "doctor", "env",
+    "evidence", "mne-time-decode", "neural-decode", "observation-schema",
+    "validate-dataset-config", "validate-manifest", "validate-observations",
+})
+
+
+def _stability(command: str) -> str:
+    return "stable" if command in STABLE_COMMANDS else "experimental"
+
+
 def _aliases_by_module() -> dict[str, tuple[str, ...]]:
     """Return grouped command aliases for each backing module."""
 
@@ -107,6 +121,7 @@ def _command_records() -> list[dict[str, object]]:
         records.append(
             {
                 "command": command,
+                "stability": _stability(command),
                 "module": module_name,
                 "aliases": [alias for alias in aliases_by_module[module_name] if alias != command],
             }
@@ -124,7 +139,7 @@ def _command_listing(output_format: str = "text") -> str:
 
     width = max((len(command) for command in COMMAND_MODULES), default=0)
     rows = [
-        f"  {command:<{width}}  {COMMAND_MODULES[command]}"
+        f"  {command:<{width}}  {_stability(command):<12}  {COMMAND_MODULES[command]}"
         for command in sorted(COMMAND_MODULES)
     ]
     return "\n".join(["Available commands:", *rows])

@@ -1,15 +1,14 @@
 import numpy as np
 import pytest
 
-from neureptrace import _decoding_regularization_patch
-from neureptrace.decoding import make_decoder
+from neureptrace.decoding import classifiers, make_decoder
 
 
 def test_regularized_logistic_kwargs_match_installed_sklearn_api():
-    kwargs = _decoding_regularization_patch._logistic_regularization_kwargs(1.0)
+    kwargs = classifiers._logistic_regularization_kwargs(1.0)
 
     assert kwargs["l1_ratio"] == 1.0
-    if _decoding_regularization_patch._uses_l1_ratio_logistic_api():
+    if classifiers._uses_l1_ratio_logistic_api():
         assert "penalty" not in kwargs
     else:
         assert kwargs["penalty"] == "l1"

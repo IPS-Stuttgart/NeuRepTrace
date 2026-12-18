@@ -14,6 +14,7 @@ import pandas as pd
 from neureptrace import neural_decode
 from neureptrace.dataset_config import apply_overrides, load_config, load_epoch_dataset_from_config
 from neureptrace.decode_from_config import _section
+from neureptrace.evidence_scores import ANALYSIS_SETTINGS
 from neureptrace.io.dataset import EpochDataset
 from neureptrace.loso_time_decode import _filter_mask, _infer_group_column
 from neureptrace.mne_time_decode import _normalize_integer
@@ -86,6 +87,7 @@ def _evaluation_grid(table, metadata, indices, label, group, model_seed):
     if frame.duplicated(key).any():
         raise ValueError("Duplicate held-out trial within the same decoder, emission and time cell.")
     extra = [c for c in ("subject", "session", "fold", "split_id", "time", "window_start", "window_stop") if c in frame]
+    extra.extend(c for c in ANALYSIS_SETTINGS if c in frame)
     return frame[key + extra + classes].sort_values(key).reset_index(drop=True)
 
 
@@ -161,7 +163,7 @@ def permutation_refits(
                 order[rows] = rng.permutation(rows)
             null, grid, digest = refit(order)
             if not reference.equals(grid):
-                raise ValueError(f"Permutation {draw + 1} changed the held-out trials, folds, decoders, classes or time grid.")
+                raise ValueError(f"Permutation {draw + 1} changed the held-out trials, folds, decoders, classes, analysis settings or time grid.")
             manifest["permutation_label_hashes"].append(digest)
             yield null
 

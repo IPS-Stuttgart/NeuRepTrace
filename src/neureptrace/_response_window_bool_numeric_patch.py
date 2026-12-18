@@ -12,19 +12,21 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Sequence
-from decimal import Decimal, InvalidOperation
 from functools import wraps
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
+from ._probability_labels import (
+    _exact_integer_labels,
+    _integer_probability_suffix,
+    _label_values,
+    _numeric_probability_labels,
+    _probability_sort_key,
+)
+
 _PATCH_MARKER = "_neureptrace_response_window_bool_numeric_patch_installed"
-_MAX_EXACT_FLOAT_INTEGER = 2**53
-_INT64_MIN = int(np.iinfo(np.int64).min)
-_INT64_MAX = int(np.iinfo(np.int64).max)
-_INT64_MIN_DECIMAL = Decimal(_INT64_MIN)
-_INT64_MAX_DECIMAL = Decimal(_INT64_MAX)
 
 
 def _is_bool_scalar(value: Any) -> bool:
@@ -56,88 +58,6 @@ def _contains_complex(values: object) -> bool:
             for value in object_array.ravel()
         )
     return False
-
-
-def _exact_integer_label(value: Any, *, label_name: str) -> int:
-    """Return one signed-64-bit label without a lossy float round-trip."""
-
-    if _is_bool_scalar(value):
-        raise ValueError(
-            f"{label_name} values must be numeric integer labels, not booleans; "
-            f"invalid values: [{value!r}]"
-        )
-
-    if isinstance(value, (int, np.integer)):
-        integer = int(value)
-        if integer < _INT64_MIN or integer > _INT64_MAX:
-            raise ValueError(f"{label_name} values must fit signed 64-bit integers.")
-        return integer
-
-    if isinstance(value, (float, np.floating)):
-        numeric = float(value)
-        if not np.isfinite(numeric):
-            raise ValueError(f"{label_name} values must be numeric and non-missing.")
-        if not numeric.is_integer():
-            raise ValueError(f"{label_name} values must be integer-valued.")
-        if abs(numeric) > _MAX_EXACT_FLOAT_INTEGER:
-            raise ValueError(
-                f"{label_name} values must be exact integer labels; values above 2**53 "
-                "must be supplied as integers or decimal strings."
-            )
-        return int(numeric)
-
-    text = str(value).strip()
-    if not text:
-        raise ValueError(f"{label_name} values must be numeric and non-missing.")
-    try:
-        numeric = Decimal(text)
-    except (InvalidOperation, ValueError) as exc:
-        raise ValueError(f"{label_name} values must be numeric and non-missing.") from exc
-    if not numeric.is_finite():
-        raise ValueError(f"{label_name} values must be numeric and non-missing.")
-    integral = numeric.to_integral_value()
-    if numeric != integral:
-        raise ValueError(f"{label_name} values must be integer-valued.")
-    if integral < _INT64_MIN_DECIMAL or integral > _INT64_MAX_DECIMAL:
-        raise ValueError(f"{label_name} values must fit signed 64-bit integers.")
-    return int(integral)
-
-
-def _exact_integer_labels(
-    values: Sequence[object] | np.ndarray | pd.Series,
-    *,
-    label_name: str,
-) -> np.ndarray:
-    return np.asarray(
-        [_exact_integer_label(value, label_name=label_name) for value in pd.Series(values).tolist()],
-        dtype=np.int64,
-    )
-
-
-def _integer_probability_suffix(suffix: str) -> int | None:
-    """Parse a decimal integer suffix, including an optional sign."""
-
-    text = str(suffix)
-    digits = text[1:] if text[:1] in {"+", "-"} else text
-    if not digits or not digits.isdigit():
-        return None
-    return int(text)
-
-
-def _probability_sort_key(column: str) -> tuple[int, str]:
-    suffix = column.removeprefix("prob_class_")
-    label = _integer_probability_suffix(suffix)
-    return (label, suffix) if label is not None else (10_000, suffix)
-
-
-def _numeric_probability_labels(columns: Sequence[str]) -> tuple[int, ...] | None:
-    labels = tuple(
-        _integer_probability_suffix(column.removeprefix("prob_class_"))
-        for column in columns
-    )
-    if any(label is None for label in labels):
-        return None
-    return tuple(int(label) for label in labels if label is not None)
 
 
 def _duplicate_probability_labels(labels: Sequence[int]) -> list[int]:
@@ -172,13 +92,6 @@ def _probability_columns(frame: pd.DataFrame) -> list[str]:
     return columns
 
 
-def _label_values(prob_columns: Sequence[str]) -> tuple[int, ...]:
-    labels = _numeric_probability_labels(prob_columns)
-    if labels is None:
-        return tuple(range(len(prob_columns)))
-    return labels
-
-
 def _class_names(frame: pd.DataFrame, prob_columns: Sequence[str]) -> list[str]:
     names: list[str] = []
     for index, column in enumerate(prob_columns):
@@ -211,23 +124,16 @@ def _guard_response_window_rows(original):
 def install() -> None:
     """Patch probability validation and exact signed label conversion."""
 
-    observations = importlib.import_module("neureptrace.observations")
     temporal_model = importlib.import_module("neureptrace.temporal_model")
     temporal_smoothing = importlib.import_module("neureptrace.temporal_smoothing")
     response_window_ensemble = importlib.import_module("neureptrace.response_window_ensemble")
 
     if (
-        getattr(observations, _PATCH_MARKER, False)
-        and getattr(temporal_model, _PATCH_MARKER, False)
+        getattr(temporal_model, _PATCH_MARKER, False)
         and getattr(temporal_smoothing, _PATCH_MARKER, False)
         and getattr(response_window_ensemble, _PATCH_MARKER, False)
     ):
         return
-
-    if not getattr(observations, _PATCH_MARKER, False):
-        observations._probability_sort_key = _probability_sort_key
-        observations._numeric_probability_labels = _numeric_probability_labels
-        setattr(observations, _PATCH_MARKER, True)
 
     if not getattr(temporal_model, _PATCH_MARKER, False):
         original_validate_probability_matrix = temporal_model._validate_probability_matrix

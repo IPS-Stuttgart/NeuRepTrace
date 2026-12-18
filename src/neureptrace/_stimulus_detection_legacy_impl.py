@@ -8,6 +8,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from neureptrace._csv import read_identifier_csv
+
 from neureptrace.temporal_model import _normalize_probabilities, probability_columns
 
 DEFAULT_THRESHOLD_WINDOW = (-0.35, -0.05)
@@ -290,7 +292,7 @@ def read_stimulus_probability_observations(csv_paths: Sequence[str | Path]) -> p
         raise ValueError("At least one observation CSV path is required.")
     frames = []
     for csv_path in paths:
-        frame = pd.read_csv(csv_path)
+        frame = read_identifier_csv(csv_path)
         if "time" not in frame.columns:
             raise ValueError(f"{csv_path} is missing required column: time")
         probability_columns(frame)
@@ -676,7 +678,7 @@ def detect_stimulus_events_from_csvs(
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     observations = read_stimulus_probability_observations(observation_csvs)
     thresholds = (
-        pd.read_csv(thresholds_csv)
+        read_identifier_csv(thresholds_csv)
         if thresholds_csv is not None
         else fit_stimulus_detection_thresholds(
             observations,
@@ -707,7 +709,7 @@ def detect_stimulus_events_from_csvs(
         merge_gap=merge_gap,
         refractory=refractory,
     )
-    annotations = pd.read_csv(annotations_csv) if annotations_csv is not None else None
+    annotations = read_identifier_csv(annotations_csv) if annotations_csv is not None else None
     if annotations is not None:
         events = match_stimulus_annotations(events, annotations, stream_columns=stream_columns, match_tolerance=match_tolerance)
     summary = summarize_stimulus_events(events, annotations=annotations, group_columns=group_columns)

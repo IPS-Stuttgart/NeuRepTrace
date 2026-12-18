@@ -5,10 +5,9 @@ from typing import Any
 
 import numpy as np
 from sklearn.base import BaseEstimator, ClassifierMixin, clone
+from sklearn.calibration import CalibratedClassifierCV
 
 from neureptrace._object_label_utils import values_equal
-
-_MARKER = "_neureptrace_adaptive_calibration_installed"
 
 
 def _sample_weight_has_boolean_values(sample_weight) -> bool:
@@ -140,6 +139,8 @@ def _fit_with_optional_sample_weight(model, features, labels, sample_weight=None
 
 
 class AdaptiveCalibratedClassifierCV(ClassifierMixin, BaseEstimator):
+    """Cap calibration folds at the smallest class count and skip calibration for singletons."""
+
     def __init__(self, estimator: Any, method: str = "sigmoid", cv: int = 3):
         self.estimator = estimator
         self.method = method
@@ -173,7 +174,7 @@ class AdaptiveCalibratedClassifierCV(ClassifierMixin, BaseEstimator):
         if min_count >= 2:
             self.calibration_cv_ = min(requested, min_count)
             self.used_uncalibrated_fallback_ = False
-            self.model_ = self._calibration_factory(clone(self.estimator), method=self.method, cv=self.calibration_cv_)
+            self.model_ = CalibratedClassifierCV(clone(self.estimator), method=self.method, cv=self.calibration_cv_)
         else:
             self.calibration_cv_ = 0
             self.used_uncalibrated_fallback_ = True
@@ -237,19 +238,3 @@ class AdaptiveCalibratedClassifierCV(ClassifierMixin, BaseEstimator):
         if hasattr(model, "predict"):
             return self._public_predictions(model.predict(features))
         return self.classes_[np.argmax(self.predict_proba(features), axis=1)]
-
-
-def install() -> None:
-    from neureptrace import decoding
-
-    if getattr(decoding, _MARKER, False):
-        return
-    original_factory = decoding._make_calibrated_classifier
-    AdaptiveCalibratedClassifierCV._calibration_factory = staticmethod(original_factory)
-
-    def _make_calibrated_classifier(estimator, *, method: str, cv: int):
-        return AdaptiveCalibratedClassifierCV(estimator=estimator, method=method, cv=cv)
-
-    decoding.AdaptiveCalibratedClassifierCV = AdaptiveCalibratedClassifierCV
-    decoding._make_calibrated_classifier = _make_calibrated_classifier
-    setattr(decoding, _MARKER, True)

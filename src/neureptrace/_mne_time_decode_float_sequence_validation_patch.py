@@ -12,7 +12,6 @@ import numpy as np
 _PATCH_MARKER = "_neureptrace_mne_time_decode_float_sequence_validation_patch_installed"
 _DEFAULT_NAME = "decode_candidate_times"
 _ENSEMBLE_PARSE_PATCH_MARKER = "_neureptrace_ensemble_unique_source_decoder_validation_patch_installed"
-_OBSERVATION_ENSEMBLE_PATCH_MARKER = "_neureptrace_observation_unique_decoder_validation_patch_installed"
 _BOOL_KWARG_PATCH_MARKER = "_neureptrace_mne_time_decode_bool_kwarg_validation_patch_installed"
 _TEMPORAL_TRAIN_WINDOW_PATCH_MARKER = "_neureptrace_temporal_train_window_validation_patch_installed"
 _TEMPORAL_TRAIN_WINDOW_KWARG_PATCH_MARKER = "_neureptrace_temporal_train_window_kwarg_validation_patch_installed"
@@ -158,27 +157,6 @@ def _duplicate_exact_values(values: Sequence[str]) -> tuple[str, ...]:
             duplicates.append(value)
         seen.add(value)
     return tuple(duplicates)
-
-
-def _decoder_aliases(name: str) -> tuple[str, ...]:
-    text = str(name)
-    return tuple(dict.fromkeys((text, text.replace("-", "_"), text.replace("_", "-"))))
-
-
-def _duplicate_alias_pairs(decoders: Sequence[Any]) -> tuple[str, ...]:
-    alias_owner: dict[str, str] = {}
-    duplicate_pairs: list[str] = []
-    for decoder in decoders:
-        name = str(decoder)
-        aliases = _decoder_aliases(name)
-        owner = next((alias_owner[alias] for alias in aliases if alias in alias_owner), None)
-        if owner is not None:
-            pair = f"{owner!r}/{name!r}"
-            if pair not in duplicate_pairs:
-                duplicate_pairs.append(pair)
-        for alias in aliases:
-            alias_owner.setdefault(alias, name)
-    return tuple(duplicate_pairs)
 
 
 def _format_duplicates(duplicates: Sequence[str]) -> str:
@@ -342,28 +320,6 @@ def _install_time_decode_ensemble_validation() -> None:
     time_decode_ensemble._parse_source_decoders = _parse_source_decoders
 
 
-def _install_observation_ensemble_validation() -> None:
-    observation_ensemble = importlib.import_module("neureptrace.observation_ensemble")
-    original_ensemble_probability_observations = observation_ensemble.ensemble_probability_observations
-    if getattr(original_ensemble_probability_observations, _OBSERVATION_ENSEMBLE_PATCH_MARKER, False):
-        return
-
-    @wraps(original_ensemble_probability_observations)
-    def ensemble_probability_observations(observations, *args, **kwargs):
-        decoders = kwargs.get("decoders", observation_ensemble.DEFAULT_DECODERS)
-        if decoders is not None:
-            duplicate_pairs = _duplicate_alias_pairs(tuple(decoders))
-            if duplicate_pairs:
-                raise ValueError(
-                    "Ensemble source decoders must be unique after alias normalization; "
-                    f"duplicates: {_format_duplicates(duplicate_pairs)}."
-                )
-        return original_ensemble_probability_observations(observations, *args, **kwargs)
-
-    ensemble_probability_observations._neureptrace_observation_unique_decoder_validation_patch_installed = True  # type: ignore[attr-defined]
-    observation_ensemble.ensemble_probability_observations = ensemble_probability_observations
-
-
 def install() -> None:
     """Patch time decoding sequence, scalar, boolean, temporal-window, and ensemble validations."""
 
@@ -373,7 +329,6 @@ def install() -> None:
     _install_time_decode_boolean_validation()
     _install_time_transfer_temporal_train_window_validation()
     _install_time_decode_ensemble_validation()
-    _install_observation_ensemble_validation()
 
 
 __all__ = ["install"]

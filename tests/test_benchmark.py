@@ -1,7 +1,11 @@
+import os
 from pathlib import Path
+from unittest.mock import Mock
 
 import pandas as pd
+import pytest
 
+from neureptrace import benchmark
 from neureptrace.benchmark import run_benchmark_manifest
 from neureptrace.observation_ensemble import DEFAULT_ENSEMBLE_DECODER
 
@@ -39,6 +43,9 @@ def _fake_decode(**kwargs):
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     frame.to_csv(out_path, index=False)
+    if (calibration := kwargs.get("calibration_out_path")) is not None:
+        calibration.parent.mkdir(parents=True, exist_ok=True)
+        calibration.write_text("bin,count\n0,2\n", encoding="utf-8")
     observation_out_path = kwargs.get("observation_out_path")
     if observation_out_path is not None:
         observation_out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -205,6 +212,9 @@ def test_run_benchmark_manifest_passes_observation_output_paths(tmp_path: Path, 
 
 
 def test_run_benchmark_manifest_can_build_baseline_debiased_observation_ensemble(tmp_path: Path, monkeypatch):
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "sub-01_epo.fif").write_bytes(b"epochs")
+    (tmp_path / "data" / "sub-01_metadata.csv").write_bytes(b"labels")
     manifest = tmp_path / "manifest.csv"
     manifest.write_text(
         "subject,epochs,metadata_csv,label_column,decoder\n"
@@ -220,6 +230,8 @@ def test_run_benchmark_manifest_can_build_baseline_debiased_observation_ensemble
             "logistic": {-0.20: 0.70, 0.10: 0.80},
             "linear_svm": {-0.20: 0.80, 0.10: 0.95},
         }[decoder]
+        if kwargs["metadata_csv"].read_bytes() == b"new labels":
+            probabilities[0.10] = 0.85
         result_rows = []
         observation_rows = []
         for time, p0 in probabilities.items():
@@ -271,12 +283,14 @@ def test_run_benchmark_manifest_can_build_baseline_debiased_observation_ensemble
 
     monkeypatch.setattr("neureptrace.benchmark.run_time_resolved_decode", fake_decode)
 
-    run = run_benchmark_manifest(
-        manifest,
+    ensemble_call = Mock(wraps=benchmark.ensemble_probability_observations)
+    monkeypatch.setattr(benchmark, "ensemble_probability_observations", ensemble_call)
+    options = dict(
         out_dir=tmp_path / "results",
         observation_ensemble_dir=tmp_path / "results" / "observation_ensemble",
         observation_ensemble_baseline_window=(-0.25, -0.15),
     )
+    run = run_benchmark_manifest(manifest, **options)
 
     assert run.ensemble_observation_csv is not None and run.ensemble_observation_csv.exists()
     assert run.ensemble_metric_csv is not None and run.ensemble_metric_csv.exists()
@@ -286,9 +300,23 @@ def test_run_benchmark_manifest_can_build_baseline_debiased_observation_ensemble
     assert ensemble.loc[ensemble["time"] == 0.10, "prob_class_0"].gt(0.70).all()
     summary = pd.read_csv(run.aggregate_csv)
     assert DEFAULT_ENSEMBLE_DECODER in set(summary["decoder"])
+    assert run_benchmark_manifest(manifest, resume=True, **options).skipped_existing == 2
+    assert ensemble_call.call_count == 1
+    options["observation_ensemble_weights"] = (0.25, 0.75)
+    assert run_benchmark_manifest(manifest, resume=True, **options).skipped_existing == 2
+    assert ensemble_call.call_count == 2
+    run.ensemble_metric_csv.write_bytes(b"partial")
+    assert run_benchmark_manifest(manifest, resume=True, **options).skipped_existing == 2
+    assert ensemble_call.call_count == 3
+    (tmp_path / "data" / "sub-01_metadata.csv").write_bytes(b"new labels")
+    assert run_benchmark_manifest(manifest, resume=True, **options).skipped_existing == 0
+    assert ensemble_call.call_count == 4
 
 
 def test_run_benchmark_manifest_can_compare_temporal_smoothing(tmp_path: Path, monkeypatch):
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "sub-01_epo.fif").write_bytes(b"epochs")
+    (tmp_path / "data" / "sub-01_metadata.csv").write_bytes(b"labels")
     manifest = tmp_path / "manifest.csv"
     manifest.write_text(
         "subject,epochs,metadata_csv,label_column,decoder\n"
@@ -348,13 +376,15 @@ def test_run_benchmark_manifest_can_compare_temporal_smoothing(tmp_path: Path, m
 
     monkeypatch.setattr("neureptrace.benchmark.run_time_resolved_decode", fake_decode)
 
-    run = run_benchmark_manifest(
-        manifest,
+    smooth_call = Mock(wraps=benchmark.smooth_probability_observations)
+    monkeypatch.setattr(benchmark, "smooth_probability_observations", smooth_call)
+    options = dict(
         out_dir=tmp_path / "results",
         temporal_smoothing_dir=tmp_path / "results" / "temporal_smoothing",
         temporal_smoothing_fit_window=(0.1, 0.2),
         temporal_smoothing_stay_grid_size=20,
     )
+    run = run_benchmark_manifest(manifest, **options)
 
     assert run.observation_csvs == [tmp_path / "results" / "observations" / "sub-01_logistic_observations.csv"]
     assert run.smoothed_observation_csv is not None and run.smoothed_observation_csv.exists()
@@ -362,6 +392,14 @@ def test_run_benchmark_manifest_can_compare_temporal_smoothing(tmp_path: Path, m
     summary = pd.read_csv(run.aggregate_csv)
     assert sorted(summary["emission_mode"].unique().tolist()) == ["calibrated", "calibrated_temporal_posterior"]
     assert sorted(summary["temporal_smoothing_method"].unique().tolist()) == ["none", "sticky_forward_backward"]
+    assert run_benchmark_manifest(manifest, resume=True, **options).skipped_existing == 1
+    assert smooth_call.call_count == 1
+    options["temporal_smoothing_stay_grid_size"] = 25
+    assert run_benchmark_manifest(manifest, resume=True, **options).skipped_existing == 1
+    assert smooth_call.call_count == 2
+    run.smoothed_observation_csv.write_bytes(b"partial")
+    assert run_benchmark_manifest(manifest, resume=True, **options).skipped_existing == 1
+    assert smooth_call.call_count == 3
 
 
 def test_run_benchmark_manifest_supports_emission_mode_column(tmp_path: Path, monkeypatch):
@@ -484,7 +522,7 @@ def test_run_benchmark_manifest_supports_baseline_window_string(tmp_path: Path, 
     run_benchmark_manifest(manifest, out_dir=tmp_path / "results")
 
 
-def test_run_benchmark_manifest_resume_skips_complete_existing_rows(tmp_path: Path, monkeypatch):
+def test_resume_replaces_legacy_csv_then_reuses_only_unchanged_rows(tmp_path: Path, monkeypatch):
     manifest = tmp_path / "manifest.csv"
     manifest.write_text(
         "subject,epochs,metadata_csv,label_column\n"
@@ -494,6 +532,10 @@ def test_run_benchmark_manifest_resume_skips_complete_existing_rows(tmp_path: Pa
     )
     existing = tmp_path / "results" / "sub-01_time_decode.csv"
     existing.parent.mkdir()
+    (tmp_path / "data").mkdir()
+    for subject in ("sub-01", "sub-02"):
+        (tmp_path / "data" / f"{subject}_epo.fif").write_bytes(b"epochs")
+        (tmp_path / "data" / f"{subject}_metadata.csv").write_bytes(b"labels")
     pd.DataFrame(
         {
             "subject": ["sub-01"],
@@ -516,11 +558,115 @@ def test_run_benchmark_manifest_resume_skips_complete_existing_rows(tmp_path: Pa
 
     run = run_benchmark_manifest(manifest, out_dir=tmp_path / "results", resume=True)
 
+    assert len(calls) == 2
+    assert run.skipped_existing == 0
+    calls.clear()
+    # Changing contents while preserving length and mtime must invalidate the row.
+    epochs = tmp_path / "data" / "sub-02_epo.fif"
+    previous = epochs.stat()
+    epochs.write_bytes(b"change")
+    os.utime(epochs, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+    run = run_benchmark_manifest(manifest, out_dir=tmp_path / "results", resume=True)
     assert len(calls) == 1
     assert calls[0]["out_path"].name == "sub-02_time_decode.csv"
     assert run.skipped_existing == 1
     assert [path.name for path in run.result_csvs] == ["sub-01_time_decode.csv", "sub-02_time_decode.csv"]
     assert pd.read_csv(run.aggregate_csv)["n_subjects"].max() == 2
+
+
+def test_resume_matches_options_inputs_software_and_all_outputs(tmp_path: Path, monkeypatch):
+    manifest = tmp_path / "manifest.csv"
+    manifest.write_text("subject,epochs,metadata_csv,label_column,group_column\n001,run-epo.fif,labels.csv,category,run\n", encoding="utf-8")
+    (tmp_path / "run-epo.fif").write_bytes(b"epochs")
+    split = tmp_path / "run-epo-1.fif"
+    split.write_bytes(b"part two")
+    metadata = tmp_path / "labels.csv"
+    metadata.write_bytes(b"labels")
+    monkeypatch.setattr("neureptrace.benchmark.run_time_resolved_decode", _fake_decode)
+
+    def run(**kwargs):
+        return run_benchmark_manifest(
+            manifest, out_dir=tmp_path, calibration_dir=tmp_path, observation_dir=tmp_path, **kwargs
+        )
+
+    initial = run()
+    assert initial.result_csvs[0].name == "001_time_decode.csv"
+    assert run(resume=True).skipped_existing == 1
+    for output in (initial.result_csvs[0], initial.calibration_csvs[0], initial.observation_csvs[0]):
+        output.write_bytes(b"partial")
+        assert run(resume=True).skipped_existing == 0
+        assert output.read_bytes() != b"partial"
+    marker = next(tmp_path.glob("*.resume.json"))
+    assert str(tmp_path) not in marker.read_text(encoding="utf-8")
+    marker.write_bytes(b"{")
+    assert run(resume=True).skipped_existing == 0
+    split.write_bytes(b"changed")
+    assert run(resume=True).skipped_existing == 0
+    metadata.write_bytes(b"different labels")
+    assert run(resume=True).skipped_existing == 0
+    manifest.write_text(manifest.read_text().replace("category,run", "category,session"), encoding="utf-8")
+    assert run(resume=True).skipped_existing == 0
+    assert run(resume=True, default_window_ms=50).skipped_existing == 0
+    assert run(resume=True, default_window_ms=50, calibration_bins=20).skipped_existing == 0
+    assert run(resume=True, default_window_ms=50, calibration_bins=20).skipped_existing == 1
+    monkeypatch.setattr("neureptrace.__version__", "changed")
+    assert run(resume=True, default_window_ms=50, calibration_bins=20).skipped_existing == 0
+
+
+def test_resume_checks_generated_metadata_and_events(tmp_path: Path, monkeypatch):
+    manifest = tmp_path / "manifest.csv"
+    manifest.write_text(
+        "subject,epochs,events_csv,source_column,positive_pattern,label_column\n"
+        "sub-01,epochs.fif,events.csv,category,face,target\n", encoding="utf-8",
+    )
+    (tmp_path / "epochs.fif").write_bytes(b"epochs")
+    events = tmp_path / "events.csv"
+    events.write_bytes(b"category\nface\nchair\n")
+    monkeypatch.setattr("neureptrace.benchmark.run_time_resolved_decode", _fake_decode)
+
+    def skipped():
+        return run_benchmark_manifest(manifest, out_dir=tmp_path, resume=True).skipped_existing
+
+    assert skipped() == 0
+    assert skipped() == 1
+    generated = tmp_path / "metadata" / "sub-01_metadata.csv"
+    generated.write_bytes(b"interrupted")
+    assert skipped() == 0
+    events.write_bytes(b"category\nchair\nface\n")
+    assert skipped() == 0
+    assert pd.read_csv(generated)["target"].tolist() == ["negative", "positive"]
+    manifest.write_text(manifest.read_text().replace(",face,", ",chair,"), encoding="utf-8")
+    assert skipped() == 0
+    assert pd.read_csv(generated)["target"].tolist() == ["positive", "negative"]
+
+
+def test_failed_refresh_invalidates_old_completion_even_if_csv_is_unchanged(tmp_path: Path, monkeypatch):
+    manifest = tmp_path / "manifest.csv"
+    manifest.write_text("subject,epochs,label_column\nsub-01,epochs.fif,target\n", encoding="utf-8")
+    (tmp_path / "epochs.fif").write_bytes(b"epochs")
+    monkeypatch.setattr("neureptrace.benchmark.run_time_resolved_decode", _fake_decode)
+    run_benchmark_manifest(manifest, out_dir=tmp_path)
+
+    def interrupted(**kwargs):
+        raise RuntimeError("interrupted")
+
+    with monkeypatch.context() as context:
+        context.setattr("neureptrace.benchmark.run_time_resolved_decode", interrupted)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            run_benchmark_manifest(manifest, out_dir=tmp_path)
+    assert run_benchmark_manifest(manifest, out_dir=tmp_path, resume=True).skipped_existing == 0
+
+
+def test_manifest_cannot_overwrite_a_reused_row(tmp_path: Path, monkeypatch):
+    manifest = tmp_path / "manifest.csv"
+    manifest.write_text("subject,epochs,label_column,window_ms\nsub-01,epochs.fif,target,20\n", encoding="utf-8")
+    (tmp_path / "epochs.fif").write_bytes(b"epochs")
+    monkeypatch.setattr("neureptrace.benchmark.run_time_resolved_decode", _fake_decode)
+    run_benchmark_manifest(manifest, out_dir=tmp_path)
+    with manifest.open("a", encoding="utf-8") as file:
+        file.write("sub-01,epochs.fif,target,40\n")
+    with pytest.raises(ValueError, match="distinct result"):
+        run_benchmark_manifest(manifest, out_dir=tmp_path, resume=True)
 
 
 def test_run_benchmark_manifest_resume_reruns_when_calibration_is_missing(tmp_path: Path, monkeypatch):

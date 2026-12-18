@@ -18,6 +18,8 @@ from typing import Any
 
 import pandas as pd
 
+from neureptrace._csv import read_metadata_csv
+
 from neureptrace.mne_time_decode import run_time_resolved_decode
 
 ConfigDict = dict[str, Any]
@@ -321,7 +323,7 @@ def validate_dataset_config(
     metadata_csv: Path | None = kwargs["metadata_csv"]
     metadata: pd.DataFrame | None = None
     if metadata_csv is not None and metadata_csv.exists():
-        metadata = pd.read_csv(metadata_csv)
+        metadata = read_metadata_csv(metadata_csv)
     else:
         try:
             import mne

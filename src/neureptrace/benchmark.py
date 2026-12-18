@@ -8,6 +8,8 @@ from typing import Any
 
 import pandas as pd
 
+from neureptrace._benchmark_resume import BenchmarkResume, epoch_files
+from neureptrace._csv import read_identifier_csv
 from neureptrace.metadata import prepare_binary_metadata
 from neureptrace.mne_time_decode import (
     DEFAULT_BASELINE_WINDOW as DEFAULT_DECODE_BASELINE_WINDOW,
@@ -143,10 +145,6 @@ def _resolve_path(value: str | None, base_dir: Path) -> Path | None:
     return path
 
 
-def _usable_file(path: Path) -> bool:
-    return path.is_file() and path.stat().st_size > 0
-
-
 def _required_path(row: pd.Series, column: str, base_dir: Path) -> Path:
     value = _string_value(row, column)
     if value is None:
@@ -221,14 +219,16 @@ def _output_stem(
     return "_".join(parts)
 
 
-def _prepare_or_resolve_metadata(row: pd.Series, manifest_dir: Path, out_dir: Path, subject: str) -> Path | None:
+def _metadata_options(
+    row: pd.Series, manifest_dir: Path, out_dir: Path, subject: str, label_column: str
+) -> tuple[Path | None, dict[str, Any] | None]:
     events_csv = _resolve_path(_string_value(row, "events_csv"), manifest_dir)
     metadata_csv = _resolve_path(_string_value(row, "metadata_csv"), manifest_dir)
     source_column = _string_value(row, "source_column")
     positive_pattern = _string_value(row, "positive_pattern")
 
     if events_csv is None:
-        return metadata_csv
+        return metadata_csv, None
     if source_column is None or positive_pattern is None:
         raise ValueError(
             f"Subject '{subject}' has events_csv but lacks source_column or positive_pattern."
@@ -238,18 +238,17 @@ def _prepare_or_resolve_metadata(row: pd.Series, manifest_dir: Path, out_dir: Pa
     if metadata_out is None:
         metadata_out = out_dir / "metadata" / f"{subject}_metadata.csv"
 
-    prepare_binary_metadata(
+    return metadata_out, dict(
         events_csv=events_csv,
         out_path=metadata_out,
         source_column=source_column,
         positive_pattern=positive_pattern,
         negative_pattern=_string_value(row, "negative_pattern"),
-        label_column=_string_value(row, "label_column", "condition") or "condition",
+        label_column=label_column,
         positive_label=_string_value(row, "positive_label", "positive") or "positive",
         negative_label=_string_value(row, "negative_label", "negative") or "negative",
         case_sensitive=_bool_value(row, "case_sensitive"),
     )
-    return metadata_out
 
 
 def _ensemble_weights_for_sources(source_decoders: tuple[str, ...], weights: tuple[float, ...] | None) -> tuple[float, ...]:
@@ -264,7 +263,7 @@ def _write_observation_ensemble(
     observation_csvs: list[Path],
     *,
     out_dir: Path,
-    resume: bool,
+    resume: BenchmarkResume,
     source_decoders: tuple[str, ...],
     weights: tuple[float, ...] | None,
     source_emission_mode: str | None,
@@ -279,27 +278,26 @@ def _write_observation_ensemble(
     stem = _safe_name(DEFAULT_ENSEMBLE_DECODER)
     ensemble_observation_csv = out_dir / f"{stem}_observations.csv"
     ensemble_metric_csv = out_dir / f"{stem}_metrics.csv"
-    if resume and _usable_file(ensemble_observation_csv) and _usable_file(ensemble_metric_csv):
-        return ensemble_observation_csv, ensemble_metric_csv
-
-    observations = read_validated_probability_observations(
-        observation_csvs,
-        profile="generic",
-        require_normalized=True,
-    )
-    ensemble = ensemble_probability_observations(
-        observations,
+    options: dict[str, Any] = dict(
         decoders=source_decoders,
         weights=_ensemble_weights_for_sources(source_decoders, weights),
         source_emission_mode=source_emission_mode,
         baseline_window=baseline_window,
         baseline_group_columns=baseline_group_columns,
     )
-    ProbabilityObservationTable(ensemble).to_csv(ensemble_observation_csv)
-
-    metrics = summarize_ensemble_metrics(ensemble, ece_bins=calibration_bins)
-    ensemble_metric_csv.parent.mkdir(parents=True, exist_ok=True)
-    metrics.to_csv(ensemble_metric_csv, index=False)
+    with resume.stage(
+        "ensemble", options=(options, calibration_bins), inputs=observation_csvs,
+        outputs=[ensemble_observation_csv, ensemble_metric_csv],
+    ) as run:
+        if run:
+            observations = read_validated_probability_observations(
+                observation_csvs, profile="generic", require_normalized=True,
+                identifier_columns=baseline_group_columns,
+            )
+            ensemble = ensemble_probability_observations(observations, **options)
+            ProbabilityObservationTable(ensemble).to_csv(ensemble_observation_csv)
+            metrics = summarize_ensemble_metrics(ensemble, ece_bins=calibration_bins)
+            metrics.to_csv(ensemble_metric_csv, index=False)
     return ensemble_observation_csv, ensemble_metric_csv
 
 
@@ -347,7 +345,7 @@ def run_benchmark_manifest(
     resume: bool = False,
 ) -> BenchmarkRun:
     """Run a manifest-defined benchmark and optionally aggregate and plot results."""
-    manifest = pd.read_csv(manifest_csv)
+    manifest = read_identifier_csv(manifest_csv)
     if "subject" not in manifest.columns or "epochs" not in manifest.columns:
         raise ValueError("Manifest must contain 'subject' and 'epochs' columns.")
 
@@ -360,7 +358,9 @@ def run_benchmark_manifest(
     result_csvs: list[Path] = []
     calibration_csvs: list[Path] = []
     observation_csvs: list[Path] = []
+    row_outputs: set[Path] = set()
     skipped_existing = 0
+    records = BenchmarkResume(resume)
 
     for _, row in manifest.iterrows():
         subject = _string_value(row, "subject")
@@ -428,23 +428,10 @@ def run_benchmark_manifest(
         if observation_out_csv is None and observation_dir is not None:
             observation_out_csv = observation_dir / f"{output_stem}_observations.csv"
 
-        if (
-            resume
-            and _usable_file(output_csv)
-            and (calibration_out_csv is None or _usable_file(calibration_out_csv))
-            and (observation_out_csv is None or _usable_file(observation_out_csv))
-        ):
-            result_csvs.append(output_csv)
-            if calibration_out_csv is not None:
-                calibration_csvs.append(calibration_out_csv)
-            if observation_out_csv is not None:
-                observation_csvs.append(observation_out_csv)
-            skipped_existing += 1
-            continue
-
-        metadata_csv = _prepare_or_resolve_metadata(row, manifest_dir, out_dir, subject)
-        results = run_time_resolved_decode(
-            epochs_path=_required_path(row, "epochs", manifest_dir),
+        metadata_csv, prepare_options = _metadata_options(row, manifest_dir, out_dir, subject, label_column)
+        epochs = _required_path(row, "epochs", manifest_dir)
+        decode_options: dict[str, Any] = dict(
+            epochs_path=epochs,
             metadata_csv=metadata_csv,
             label_column=label_column,
             group_column=_string_value(row, "group_column", default_group_column),
@@ -472,16 +459,39 @@ def run_benchmark_manifest(
             observation_out_path=observation_out_csv,
             subject=subject,
         )
+        inputs = epoch_files(epochs)
+        outputs = [p for p in (output_csv, calibration_out_csv, observation_out_csv) if p is not None]
+        # Otherwise a later row could overwrite a verified result and the
+        # aggregate would then count the later row twice.
+        for path in outputs:
+            resolved = path.resolve()
+            if resolved in row_outputs:
+                raise ValueError(f"Benchmark rows require distinct result, calibration and observation paths: {path}")
+            row_outputs.add(resolved)
+        if prepare_options is not None:
+            inputs.append(prepare_options["events_csv"])
+            outputs.append(prepare_options["out_path"])
+        elif metadata_csv is not None:
+            inputs.append(metadata_csv)
+        with records.stage(
+            "decode", options=(decode_options, prepare_options), inputs=inputs, outputs=outputs,
+        ) as run:
+            if run:
+                if prepare_options is not None:
+                    prepare_binary_metadata(**prepare_options)
+                results = run_time_resolved_decode(**decode_options)
+                if "subject" not in results.columns:
+                    results.insert(0, "subject", subject)
+                else:
+                    results["subject"] = subject
+                output_csv.parent.mkdir(parents=True, exist_ok=True)
+                results.to_csv(output_csv, index=False)
+            else:
+                skipped_existing += 1
         if calibration_out_csv is not None:
             calibration_csvs.append(calibration_out_csv)
         if observation_out_csv is not None:
             observation_csvs.append(observation_out_csv)
-        if "subject" not in results.columns:
-            results.insert(0, "subject", subject)
-        else:
-            results["subject"] = subject
-        output_csv.parent.mkdir(parents=True, exist_ok=True)
-        results.to_csv(output_csv, index=False)
         result_csvs.append(output_csv)
 
     aggregate_result_csvs = list(result_csvs)
@@ -492,7 +502,7 @@ def run_benchmark_manifest(
         ensemble_observation_csv, ensemble_metric_csv = _write_observation_ensemble(
             observation_csvs,
             out_dir=observation_ensemble_dir,
-            resume=resume,
+            resume=records,
             source_decoders=tuple(normalize_decoder_name(decoder) for decoder in observation_ensemble_source_decoders),
             weights=observation_ensemble_weights,
             source_emission_mode=observation_ensemble_source_emission_mode,
@@ -509,16 +519,20 @@ def run_benchmark_manifest(
             raise ValueError("Temporal smoothing requires probability observations; pass --observation-dir.")
         smoothed_observation_csv = temporal_smoothing_dir / "smoothed_observations.csv"
         smoothed_metric_csv = temporal_smoothing_dir / "smoothed_metrics.csv"
-        if not (resume and _usable_file(smoothed_observation_csv) and _usable_file(smoothed_metric_csv)):
-            smooth_probability_observations(
-                observation_csvs,
-                fit_window=temporal_smoothing_fit_window,
-                stay_grid_size=temporal_smoothing_stay_grid_size,
-                emission_suffix=temporal_smoothing_emission_suffix,
-                ece_bins=calibration_bins,
-                out_observations=smoothed_observation_csv,
-                out_metrics=smoothed_metric_csv,
-            )
+        smoothing_options: dict[str, Any] = dict(
+            fit_window=temporal_smoothing_fit_window,
+            stay_grid_size=temporal_smoothing_stay_grid_size,
+            emission_suffix=temporal_smoothing_emission_suffix,
+            ece_bins=calibration_bins,
+            out_observations=smoothed_observation_csv,
+            out_metrics=smoothed_metric_csv,
+        )
+        with records.stage(
+            "smoothing", options=smoothing_options, inputs=observation_csvs,
+            outputs=[smoothed_observation_csv, smoothed_metric_csv],
+        ) as run:
+            if run:
+                smooth_probability_observations(observation_csvs, **smoothing_options)
         aggregate_result_csvs.append(smoothed_metric_csv)
         aggregate_observation_csvs.append(smoothed_observation_csv)
 
@@ -654,7 +668,7 @@ def main() -> None:
     parser.add_argument(
         "--resume",
         action="store_true",
-        help="Skip manifest rows whose result CSV and requested calibration-bin CSV already exist.",
+        help="Reuse completed stages only when settings, inputs, software and every output match the saved record.",
     )
     args = parser.parse_args()
 

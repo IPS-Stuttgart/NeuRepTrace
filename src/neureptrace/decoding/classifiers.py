@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -255,33 +256,147 @@ def _fit_classifier_model(
     return model
 
 
-def _build_multiclass_svm(_features: np.ndarray, _labels: np.ndarray, classifier_param: Any, random_state: int | None):
+def _uses_l1_ratio_logistic_api() -> bool:
+    """Return whether scikit-learn expects logistic regularization via ``l1_ratio``."""
+
+    penalty = inspect.signature(LogisticRegression).parameters.get("penalty")
+    return penalty is None or penalty.default == "deprecated"
+
+
+def _logistic_regularization_kwargs(l1_ratio: float) -> dict[str, float | str]:
+    """Build version-compatible ``LogisticRegression`` regularization kwargs."""
+
+    l1_ratio = float(l1_ratio)
+    if _uses_l1_ratio_logistic_api():
+        return {"l1_ratio": l1_ratio}
+    if l1_ratio >= 1.0:
+        return {"penalty": "l1", "l1_ratio": 1.0}
+    if l1_ratio <= 0.0:
+        return {"penalty": "l2", "l1_ratio": 0.0}
+    return {"penalty": "elasticnet", "l1_ratio": l1_ratio}
+
+
+_SCIKIT_MLP_PARAM_ERROR = "scikit-mlp classifier_param must contain hidden_layer_size and max_iter."
+
+
+def _scalar_classifier_param(
+    classifier_param: Any,
+    *,
+    name: str,
+    scalar_kind: str,
+    boolean_message: str,
+) -> Any:
+    """Return a scalar classifier parameter without ndarray/boolean coercion."""
+
+    if isinstance(classifier_param, (bool, np.bool_)):
+        raise ValueError(boolean_message)
+    if isinstance(classifier_param, np.ndarray):
+        if np.issubdtype(classifier_param.dtype, np.bool_):
+            raise ValueError(boolean_message)
+        if classifier_param.ndim != 0:
+            raise ValueError(f"{name} must be a scalar {scalar_kind} value.")
+        classifier_param = classifier_param.item()
+        if isinstance(classifier_param, (bool, np.bool_)):
+            raise ValueError(boolean_message)
+    return classifier_param
+
+
+def _positive_float_classifier_param(
+    classifier_param: Any,
+    *,
+    default: float,
+    name: str,
+    allow_zero: bool = False,
+) -> float:
+    """Normalize float classifier parameters without bool coercion.
+
+    Most decoder scalar parameters are regularization strengths such as ``C`` and
+    therefore must be strictly positive.  ``torch_mlp`` is the exception: its
+    scalar ``classifier_param`` is forwarded as weight decay, where zero is a
+    valid value to disable the penalty.
+    """
+
+    classifier_param = _scalar_classifier_param(
+        default if classifier_param is None else classifier_param,
+        name=name,
+        scalar_kind="numeric",
+        boolean_message=f"{name} must be numeric, not boolean.",
+    )
+    adjective = "non-negative" if allow_zero else "positive"
+    try:
+        value = float(classifier_param)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{name} must be a {adjective} finite value.") from exc
+    if not np.isfinite(value) or value < 0.0 or (value == 0.0 and not allow_zero):
+        raise ValueError(f"{name} must be a {adjective} finite value.")
+    return value
+
+
+def _positive_int_classifier_param(classifier_param: Any, *, name: str) -> int:
+    classifier_param = _scalar_classifier_param(
+        classifier_param,
+        name=name,
+        scalar_kind="positive integer",
+        boolean_message=f"{name} must be a positive integer, not boolean.",
+    )
+    try:
+        value = float(classifier_param)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{name} must be a positive integer.") from exc
+    if not np.isfinite(value) or not value.is_integer() or value <= 0.0:
+        raise ValueError(f"{name} must be a positive integer.")
+    return int(value)
+
+
+def _normalize_scikit_mlp_classifier_param(classifier_param: Any) -> tuple[int, int]:
+    if isinstance(classifier_param, np.ndarray):
+        if classifier_param.ndim == 0:
+            raise ValueError(_SCIKIT_MLP_PARAM_ERROR)
+        classifier_param = classifier_param.tolist()
+    if isinstance(classifier_param, (str, bytes)):
+        raise ValueError(_SCIKIT_MLP_PARAM_ERROR)
+    try:
+        values = tuple(classifier_param)
+    except TypeError as exc:
+        raise ValueError(_SCIKIT_MLP_PARAM_ERROR) from exc
+    if len(values) != 2:
+        raise ValueError(_SCIKIT_MLP_PARAM_ERROR)
+    hidden_layer_size = _positive_int_classifier_param(values[0], name="scikit-mlp hidden_layer_size")
+    max_iter = _positive_int_classifier_param(values[1], name="scikit-mlp max_iter")
+    return hidden_layer_size, max_iter
+
+
+def _build_multiclass_svm(features: np.ndarray, labels: np.ndarray, classifier_param: Any, random_state: int | None):
+    classifier_param = _positive_float_classifier_param(classifier_param, default=0.5, name="multiclass-svm classifier_param")
     return make_pipeline(StandardScaler(), SVC(C=classifier_param, kernel="linear", random_state=random_state))
 
 
-def _build_multiclass_svm_weighted(_features: np.ndarray, _labels: np.ndarray, classifier_param: Any, random_state: int | None):
+def _build_multiclass_svm_weighted(features: np.ndarray, labels: np.ndarray, classifier_param: Any, random_state: int | None):
+    classifier_param = _positive_float_classifier_param(classifier_param, default=0.5, name="multiclass-svm-weighted classifier_param")
     return make_pipeline(
         StandardScaler(),
         SVC(C=classifier_param, kernel="linear", class_weight="balanced", random_state=random_state),
     )
 
 
-def _build_random_forest(_features: np.ndarray, _labels: np.ndarray, classifier_param: Any, random_state: int | None):
-    return RandomForestClassifier(n_estimators=int(classifier_param), min_samples_leaf=5, random_state=random_state)
+def _build_random_forest(features: np.ndarray, labels: np.ndarray, classifier_param: Any, random_state: int | None):
+    n_estimators = _positive_int_classifier_param(classifier_param, name="random-forest classifier_param")
+    return RandomForestClassifier(n_estimators=n_estimators, min_samples_leaf=5, random_state=random_state)
 
 
-def _build_gradient_boosting(_features: np.ndarray, _labels: np.ndarray, classifier_param: Any, random_state: int | None):
-    return GradientBoostingClassifier(n_estimators=int(classifier_param), random_state=random_state)
+def _build_gradient_boosting(features: np.ndarray, labels: np.ndarray, classifier_param: Any, random_state: int | None):
+    n_estimators = _positive_int_classifier_param(classifier_param, name="gradient-boosting classifier_param")
+    return GradientBoostingClassifier(n_estimators=n_estimators, random_state=random_state)
 
 
-def _build_knn(features: np.ndarray, _labels: np.ndarray, classifier_param: Any, _random_state: int | None):
-    requested_neighbors = int(classifier_param)
-    if requested_neighbors < 1:
-        raise ValueError("knn classifier_param must request at least one neighbor.")
-    n_train = int(np.asarray(features).shape[0])
-    if n_train < 1:
-        raise ValueError("knn requires at least one training row.")
-    return KNeighborsClassifier(n_neighbors=min(requested_neighbors, n_train))
+def _build_knn(features: np.ndarray, labels: np.ndarray, classifier_param: Any, random_state: int | None):
+    requested_neighbors = _positive_int_classifier_param(classifier_param, name="knn classifier_param")
+    features = np.asarray(features)
+    if features.ndim != 2:
+        raise ValueError("knn classifier features must be a two-dimensional matrix.")
+    if features.shape[0] < 1:
+        raise ValueError("knn classifier requires at least one training sample.")
+    return KNeighborsClassifier(n_neighbors=min(requested_neighbors, features.shape[0]))
 
 
 def _build_most_frequent_dummy(_features: np.ndarray, _labels: np.ndarray, _classifier_param: Any, _random_state: int | None):
@@ -292,23 +407,32 @@ def _build_always_one_dummy(_features: np.ndarray, _labels: np.ndarray, _classif
     return DummyClassifier(strategy="constant", constant=1)
 
 
-def _build_scikit_mlp(_features: np.ndarray, _labels: np.ndarray, classifier_param: Any, random_state: int | None):
-    return MLPClassifier(hidden_layer_sizes=int(classifier_param[0]), max_iter=int(classifier_param[1]), random_state=random_state)
+def _build_scikit_mlp(features: np.ndarray, labels: np.ndarray, classifier_param: Any, random_state: int | None):
+    hidden_layer_size, max_iter = _normalize_scikit_mlp_classifier_param(classifier_param)
+    return MLPClassifier(hidden_layer_sizes=hidden_layer_size, max_iter=max_iter, random_state=random_state)
 
 
 def _build_correlation_prototype(_features: np.ndarray, _labels: np.ndarray, _classifier_param: Any, _random_state: int | None):
     return CorrelationPrototypeClassifier()
 
 
-def _build_multinomial_logistic(_features: np.ndarray, _labels: np.ndarray, classifier_param: Any, random_state: int | None):
-    return LogisticRegression(C=float(classifier_param), max_iter=1000, random_state=random_state)
+def _build_multinomial_logistic(features: np.ndarray, labels: np.ndarray, classifier_param: Any, random_state: int | None):
+    classifier_param = _positive_float_classifier_param(classifier_param, default=1.0, name="multinomial-logistic classifier_param")
+    return LogisticRegression(C=classifier_param, max_iter=1000, random_state=random_state)
 
 
-def _build_multinomial_logistic_weighted(_features: np.ndarray, _labels: np.ndarray, classifier_param: Any, random_state: int | None):
-    return LogisticRegression(C=float(classifier_param), class_weight="balanced", max_iter=1000, random_state=random_state)
+def _build_multinomial_logistic_weighted(features: np.ndarray, labels: np.ndarray, classifier_param: Any, random_state: int | None):
+    classifier_param = _positive_float_classifier_param(classifier_param, default=1.0, name="multinomial-logistic-weighted classifier_param")
+    return LogisticRegression(C=classifier_param, class_weight="balanced", max_iter=1000, random_state=random_state)
 
 
 def _normalize_lda_shrinkage(classifier_param: Any):
+    classifier_param = _scalar_classifier_param(
+        classifier_param,
+        name="shrinkage-lda classifier_param",
+        scalar_kind="numeric",
+        boolean_message="shrinkage-lda classifier_param must be numeric, not boolean.",
+    )
     if classifier_param is None:
         return "auto"
     if isinstance(classifier_param, str) and classifier_param.strip().lower() == "auto":
@@ -323,12 +447,13 @@ def _build_shrinkage_lda(_features: np.ndarray, _labels: np.ndarray, classifier_
     return LinearDiscriminantAnalysis(solver="lsqr", shrinkage=_normalize_lda_shrinkage(classifier_param))
 
 
-def _build_xgboost(_features: np.ndarray, _labels: np.ndarray, classifier_param: Any, random_state: int | None):
+def _build_xgboost(features: np.ndarray, labels: np.ndarray, classifier_param: Any, random_state: int | None):
+    n_estimators = _positive_int_classifier_param(classifier_param, name="xgboost classifier_param")
     try:
         import xgboost as xgb
     except ImportError as exc:
         raise ImportError("Install NeuRepTrace with the xgboost extra to use classifier='xgboost'.") from exc
-    return xgb.XGBClassifier(n_estimators=int(classifier_param), eval_metric="mlogloss", random_state=random_state)
+    return xgb.XGBClassifier(n_estimators=n_estimators, eval_metric="mlogloss", random_state=random_state)
 
 
 def _build_pytorch_mlp_classifier(features: np.ndarray, labels: np.ndarray, classifier_param: dict[str, Any], random_state: int | None):
@@ -403,7 +528,8 @@ def train_multiclass_classifier(
 def train_gradient_boosting(train_features, train_labels, classifier_param: Any, random_state: int | None = None):
     """Train the legacy binary gradient boosting helper used by one-vs-rest decoding."""
 
-    model = GradientBoostingClassifier(n_estimators=int(classifier_param), max_leaf_nodes=21, learning_rate=0.1, random_state=random_state)
+    n_estimators = _positive_int_classifier_param(classifier_param, name="gradient_boosting classifier_param")
+    model = GradientBoostingClassifier(n_estimators=n_estimators, max_leaf_nodes=21, learning_rate=0.1, random_state=random_state)
     model.fit(train_features, train_labels)
     return model
 
@@ -411,9 +537,10 @@ def train_gradient_boosting(train_features, train_labels, classifier_param: Any,
 def train_lasso_logistic(train_features, train_labels, lambda_: float, random_state: int | None = None):
     """Train an L1-regularized logistic model for binary one-vs-rest decoding."""
 
+    lambda_ = _positive_float_classifier_param(lambda_, default=0.005, name="lasso lambda")
     model = make_pipeline(
         StandardScaler(),
-        LogisticRegression(penalty="l1", C=1 / lambda_, solver="liblinear", max_iter=1000, random_state=random_state),
+        LogisticRegression(C=1 / lambda_, solver="liblinear", max_iter=1000, random_state=random_state, **_logistic_regularization_kwargs(1.0)),
     )
     model.fit(train_features, train_labels)
     return model
@@ -428,6 +555,7 @@ def train_for_stimulus_lasso_glm(train_features, train_labels, lambda_: float, r
 def train_binary_svm(train_features, train_labels, box_constraint: float, random_state: int | None = None):
     """Train a linear binary SVM helper for one-vs-rest decoding."""
 
+    box_constraint = _positive_float_classifier_param(box_constraint, default=0.5, name="binary-svm box_constraint")
     model = make_pipeline(StandardScaler(), SVC(C=box_constraint, kernel="linear", random_state=random_state))
     model.fit(train_features, train_labels)
     return model

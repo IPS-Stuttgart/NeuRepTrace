@@ -7,6 +7,8 @@ from collections.abc import Sequence
 import numpy as np
 import pandas as pd
 
+from neureptrace.observations import _probability_array
+
 from neureptrace._onset_detection_runs import detection_runs as _enumerate_detection_runs
 from neureptrace._onset_detection_runs import first_detection_run as _select_first_detection_run
 
@@ -125,7 +127,7 @@ def _install_probability_suffix_extensions() -> None:
             return original_score_values(frame, score_column)
 
         prob_columns = onset.probability_columns(frame)
-        probabilities = onset._normalize_probabilities(frame[prob_columns].to_numpy(dtype=float))  # noqa: SLF001
+        probabilities = onset._normalize_probabilities(_probability_array(frame[prob_columns].to_numpy()))  # noqa: SLF001
         true_labels, valid_labels = onset._integer_labels(frame["true_label"])  # noqa: SLF001
         label_values = _label_values_from_probability_columns(prob_columns)
         position_by_label = {int(label): position for position, label in enumerate(label_values)}
@@ -142,7 +144,7 @@ def _install_probability_suffix_extensions() -> None:
 
         frame = frame.copy()
         prob_columns = onset.probability_columns(frame)
-        probabilities = onset._normalize_probabilities(frame[prob_columns].to_numpy(dtype=float))  # noqa: SLF001
+        probabilities = onset._normalize_probabilities(_probability_array(frame[prob_columns].to_numpy()))  # noqa: SLF001
         label_values = _label_values_from_probability_columns(prob_columns)
         predicted_positions = probabilities.argmax(axis=1)
         predicted_labels = np.asarray([label_values[position] for position in predicted_positions], dtype=int)

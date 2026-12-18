@@ -11,6 +11,8 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 
+from neureptrace._csv import read_identifier_csv
+
 ObservationProfile = Literal["generic", "canonical", "temporal-model", "stimulus-detection"]
 
 PROFILES: tuple[ObservationProfile, ...] = ("generic", "canonical", "temporal-model", "stimulus-detection")
@@ -109,7 +111,7 @@ def _expand_paths(patterns: Sequence[str | Path]) -> list[Path]:
 
 def probability_columns(frame: pd.DataFrame) -> list[str]:
     """Return ``prob_class_*`` columns in class-index order."""
-    columns = [column for column in frame.columns if column.startswith("prob_class_")]
+    columns = [column for column in frame.columns if isinstance(column, str) and column.startswith("prob_class_")]
     if not columns:
         raise ValueError("Observation tables must contain probability columns named 'prob_class_*'.")
 
@@ -150,8 +152,23 @@ def _present_mask(frame: pd.DataFrame, column: str) -> pd.Series:
 
 
 def _numeric_series(frame: pd.DataFrame, column: str, issues: list[ObservationValidationIssue], *, allow_nan: bool = False) -> pd.Series:
-    values = pd.to_numeric(frame[column], errors="coerce")
-    bad_mask = values.isna() if not allow_nan else values.isna() & frame[column].notna()
+    raw = frame[column]
+    # pandas can silently convert a boolean to 0/1 or discard an imaginary part.
+    boolean = raw.map(lambda value: isinstance(value, (bool, np.bool_))).fillna(False).astype(bool)
+    complex_values = raw.map(lambda value: isinstance(value, (complex, np.complexfloating))).fillna(False).astype(bool)
+    for row_index, value in raw.loc[boolean].head(20).items():
+        _issue(issues, "error", "boolean_numeric_value",
+               f"Column '{column}' contains a boolean value. Use an explicit numeric value instead.",
+               column=column, row=int(row_index), value=value)
+    if int(boolean.sum()) > 20:
+        _issue(issues, "error", "boolean_numeric_value_truncated",
+               f"Column '{column}' contains {int(boolean.sum())} boolean values. First 20 are listed.",
+               column=column)
+
+    source = raw.astype(object).mask(boolean | complex_values, np.nan) if (boolean | complex_values).any() else raw
+    values = pd.to_numeric(source, errors="coerce")
+    bad_mask = values.isna() if not allow_nan else values.isna() & raw.notna()
+    bad_mask &= ~boolean
     for row_index, value in frame.loc[bad_mask, column].head(20).items():
         _issue(
             issues,
@@ -266,7 +283,9 @@ def _validate_probabilities(
     valid = probabilities.dropna(how="all")
     if valid.empty:
         return
-    finite_rows = pd.Series(np.isfinite(valid.to_numpy(dtype=float)).all(axis=1), index=valid.index)
+    # Missing cells in sparse exports contribute zero mass. A missing cell
+    # must not suppress the normalization check on the rest of the row.
+    finite_rows = pd.Series(np.isfinite(valid.fillna(0.0).to_numpy(dtype=float)).all(axis=1), index=valid.index)
     valid = valid.loc[finite_rows]
     if valid.empty:
         return
@@ -321,7 +340,7 @@ def _validate_metadata(frame: pd.DataFrame, issues: list[ObservationValidationIs
 def _validate_class_columns(frame: pd.DataFrame, prob_columns: Sequence[str], issues: list[ObservationValidationIssue]) -> None:
     prob_suffixes = {column.removeprefix("prob_class_") for column in prob_columns}
     for column in frame.columns:
-        if column.startswith("class_"):
+        if isinstance(column, str) and column.startswith("class_"):
             suffix = column.removeprefix("class_")
             if suffix not in prob_suffixes:
                 _issue(
@@ -333,12 +352,23 @@ def _validate_class_columns(frame: pd.DataFrame, prob_columns: Sequence[str], is
                 )
 
 
+def _missing_sequence_identifiers(values: pd.Series) -> pd.Series:
+    tokens = values.astype("string").str.strip().str.lower()
+    return values.isna() | tokens.isin({"", "<na>", "nan", "nat", "none", "null"})
+
+
 def _sequence_key_columns(frame: pd.DataFrame) -> list[str]:
-    if "sequence_id" in frame.columns:
-        return [column for column in ("subject", "fold", "sequence_id") if column in frame.columns]
-    if "sample_index" in frame.columns:
-        return [column for column in ("subject", "fold", "sample_index") if column in frame.columns]
-    return []
+    identifier = "sequence_id" if "sequence_id" in frame else "sample_index"
+    if identifier not in frame:
+        return []
+    keys = ("source_path", "source_file", "subject", "session", "run", "fold", identifier)
+    return [column for column in keys if column in frame]
+
+
+def _column_names(columns: Sequence[str] | None) -> list[str] | None:
+    if columns is None:
+        return None
+    return [columns] if isinstance(columns, str) else list(dict.fromkeys(columns))
 
 
 def _validate_group_columns(frame: pd.DataFrame, group_columns: Sequence[str] | None, issues: list[ObservationValidationIssue]) -> None:
@@ -360,7 +390,17 @@ def _validate_temporal_profile(frame: pd.DataFrame, issues: list[ObservationVali
         return
 
     keys = _sequence_key_columns(frame)
-    if not keys or "time" not in frame.columns:
+    identifier = keys[-1]
+    missing = _missing_sequence_identifiers(frame[identifier])
+    for row_index, value in frame.loc[missing, identifier].head(20).items():
+        _issue(issues, "error", "missing_sequence_identifier_value",
+               f"Temporal-model observations must not contain missing or blank values in '{identifier}'.",
+               column=identifier, row=int(row_index), value=value)
+    if int(missing.sum()) > 20:
+        _issue(issues, "error", "missing_sequence_identifier_value_truncated",
+               f"Column '{identifier}' contains {int(missing.sum())} missing or blank identifiers. First 20 are listed.",
+               column=identifier)
+    if "time" not in frame.columns:
         return
 
     sequence_sizes = frame.groupby(keys, dropna=False).size()
@@ -461,6 +501,10 @@ def _valid_integer_label_series(frame: pd.DataFrame, column: str, issues: list[O
     malformed exports and produce cascading, misleading diagnostics.
     """
     labels = _numeric_series(frame, column, issues, allow_nan=True)
+    booleans = frame[column].map(lambda value: isinstance(value, (bool, np.bool_))).fillna(False).astype(bool)
+    for row_index, value in frame.loc[booleans, column].head(20).items():
+        _issue(issues, "error", "boolean_label", f"Column '{column}' must contain integer class labels, not booleans.",
+               column=column, row=int(row_index), value=value)
     label_values = labels.to_numpy(dtype=float)
     present = labels.notna()
     finite = pd.Series(np.isfinite(label_values), index=labels.index)
@@ -574,7 +618,13 @@ def _validate_probability_consistency(
                     value=label,
                 )
                 continue
-            expected_probability = float(probabilities.loc[row_index, column])
+            expected_value = probabilities.loc[row_index, column]
+            if pd.isna(expected_value):
+                _issue(issues, "error", "missing_true_label_probability_value",
+                       "The probability referenced by 'true_label' is missing.",
+                       column=column, row=int(row_index), value=np.nan)
+                continue
+            expected_probability = float(expected_value)
             observed_probability = float(probability_true_class.loc[row_index])
             if abs(observed_probability - expected_probability) > tolerance:
                 _issue(
@@ -696,6 +746,10 @@ def validate_probability_observations(
     if not np.isfinite(probability_tolerance) or probability_tolerance < 0:
         raise ValueError("probability_tolerance must be finite and non-negative.")
 
+    # Report zero-based row positions even when input index labels repeat.
+    frame = frame.reset_index(drop=True)
+    group_columns = _column_names(group_columns)
+    stream_columns = _column_names(stream_columns)
     issues: list[ObservationValidationIssue] = []
     _validate_time(frame, issues)
     _validate_group_columns(frame, group_columns, issues)
@@ -763,15 +817,16 @@ def read_validated_probability_observations(
     require_normalized: bool = False,
     normalize: bool = False,
     add_defaults: bool = True,
+    identifier_columns: Sequence[str] = (),
 ) -> pd.DataFrame:
-    """Read one or more probability-observation CSV files and validate them."""
+    """Validate observation CSVs, preserving additional named identifiers if supplied."""
     paths = _expand_paths(csv_paths)
     if not paths:
         raise ValueError("At least one observation CSV path is required.")
 
     frames = []
     for csv_path in paths:
-        frame = pd.read_csv(csv_path)
+        frame = read_identifier_csv(csv_path, identifier_columns=identifier_columns)
         if add_defaults:
             frame = _add_reader_defaults(frame, csv_path, profile=profile)
         prob_columns = probability_columns(frame)
@@ -810,10 +865,12 @@ def summarize_probability_observations(frame: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame([summary])
 
 
-def _read_cli_frame(paths: Sequence[str | Path], *, profile: ObservationProfile, add_defaults: bool) -> pd.DataFrame:
+def _read_cli_frame(
+    paths: Sequence[str | Path], *, profile: ObservationProfile, add_defaults: bool, identifiers: Sequence[str] = ()
+) -> pd.DataFrame:
     frames = []
     for csv_path in _expand_paths(paths):
-        frame = pd.read_csv(csv_path)
+        frame = read_identifier_csv(csv_path, identifier_columns=identifiers)
         if add_defaults:
             frame = _add_reader_defaults(frame, csv_path, profile=profile)
         frames.append(frame)
@@ -845,7 +902,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        frame = _read_cli_frame(args.observation_csv, profile=args.profile, add_defaults=not args.no_defaults)
+        frame = _read_cli_frame(
+            args.observation_csv, profile=args.profile, add_defaults=not args.no_defaults,
+            identifiers=(*(args.group_columns or ()), *(args.stream_columns or ())),
+        )
         prob_columns = _try_probability_columns(frame, [])
         if args.normalize_out is not None and prob_columns:
             normalized = _normalize_probability_rows(frame, prob_columns)

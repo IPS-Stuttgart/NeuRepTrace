@@ -85,6 +85,30 @@ def test_imbalance_is_not_incremental_evidence():
         assert scores.effects.shape == (2, 2)
 
 
+@pytest.mark.parametrize("name", ["feature_preprocessor", "label_column", "task", "normalization", "protocol", "shots", "calibration"])
+def test_refit_requires_same_settings_across_entire_draw(name):
+    observed = forecasts().assign(**{name: "original"})
+    for changed in [observed.assign(**{name: "changed"}), observed.drop(columns=name)]:
+        with pytest.raises(ValueError, match="analysis settings"):
+            analyze_evidence(observed, method="refit", refits=[changed], n_permutations=1)
+
+
+def test_refit_checks_reference_settings_and_allows_new_fit_hashes():
+    model = forecasts().assign(feature_preprocessor="pca")
+    comparator = forecasts().assign(decoder="task", feature_preprocessor="none")
+    frame = pd.concat([model, comparator], ignore_index=True)
+    options = dict(method="refit", reference_decoder="task", n_permutations=1)
+    changed = pd.concat([model, comparator.assign(feature_preprocessor="pca")], ignore_index=True)
+    with pytest.raises(ValueError, match="comparator analysis settings"):
+        analyze_evidence(frame, refits=[changed], **options)
+
+    refit = frame.assign(model_hash="updated", preprocessing_hash="updated")
+    result = analyze_evidence(frame, refits=[refit], **options)
+    design = result.manifest["design"]
+    assert design["conditions"][0]["settings"]["feature_preprocessor"] == "pca"
+    assert design["reference"]["settings"]["feature_preprocessor"] == "none"
+
+
 def test_subject_weighting_and_joint_family():
     frame = forecasts()
     ref = frame.copy()

@@ -100,6 +100,19 @@ def test_refits_reproducible_lazy_and_blocked(epochs):
     pd.testing.assert_frame_equal(epochs.metadata, original)
 
 
+def test_custom_callback_cannot_change_declared_preprocessing_between_draws(epochs):
+    settings = iter(["pca", "none"])
+
+    def callback(data, seed):
+        forecasts = _stub(data, seed)
+        forecasts.frame["feature_preprocessor"] = next(settings)
+        return forecasts
+
+    _, draws, _ = _refits(epochs, callback)
+    with pytest.raises(ValueError, match="analysis settings"):
+        next(draws)
+
+
 def test_draws_include_repeated_and_identity_assignments(epochs):
     epochs.metadata.loc[2:, "role"] = "cue"
     _, nulls, manifest = _refits(epochs, n_permutations=6)

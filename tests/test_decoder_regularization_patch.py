@@ -1,7 +1,6 @@
 import numpy as np
 
-from neureptrace import _decoding_regularization_patch
-from neureptrace.decoding import make_decoder
+from neureptrace.decoding import classifiers, make_decoder
 
 
 def _logistic_step(model):
@@ -9,7 +8,7 @@ def _logistic_step(model):
 
 
 def _expected_penalty(legacy_penalty):
-    if _decoding_regularization_patch._uses_l1_ratio_logistic_api():
+    if classifiers._uses_l1_ratio_logistic_api():
         return "deprecated"
     return legacy_penalty
 

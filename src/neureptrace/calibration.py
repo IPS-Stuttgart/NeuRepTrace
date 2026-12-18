@@ -8,6 +8,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from neureptrace._csv import read_identifier_csv
+
 CALIBRATION_METRICS = ("log_loss", "brier", "ece")
 GROUP_COLUMNS = ("decoder", "emission_mode")
 SUMMARY_REQUIRED_COLUMNS = (
@@ -289,7 +291,7 @@ def aggregate_reliability_bins(csv_paths: list[Path]) -> pd.DataFrame:
 
     frames = []
     for csv_path in csv_paths:
-        frame = _validate_reliability_bins(pd.read_csv(csv_path), csv_path)
+        frame = _validate_reliability_bins(read_identifier_csv(csv_path), csv_path)
         if "decoder" not in frame.columns:
             frame["decoder"] = "overall"
         if "emission_mode" not in frame.columns:
@@ -352,7 +354,7 @@ def build_calibration_report(
     baseline_window = _validate_time_window(baseline_window, name="baseline_window")
     effect_window = _validate_time_window(effect_window, name="effect_window")
     summary = summarize_calibration_metrics(
-        pd.read_csv(summary_csv),
+        read_identifier_csv(summary_csv),
         baseline_window=baseline_window,
         effect_window=effect_window,
     )

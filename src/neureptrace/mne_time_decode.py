@@ -9,6 +9,8 @@ from pathlib import Path
 import mne
 import numpy as np
 import pandas as pd
+
+from neureptrace._csv import read_metadata_csv
 from mne.decoding import SlidingEstimator
 from sklearn.metrics import accuracy_score, balanced_accuracy_score, log_loss
 from sklearn.pipeline import make_pipeline
@@ -404,7 +406,7 @@ def _load_epochs_and_metadata(
     else:
         raise ValueError(f"Unknown input_format '{input_format}'. Available formats: {', '.join(INPUT_FORMAT_CHOICES)}.")
     if metadata_csv is not None:
-        metadata = pd.read_csv(metadata_csv)
+        metadata = read_metadata_csv(metadata_csv)
     if metadata is None:
         raise ValueError("No metadata found. Provide --metadata-csv or use epochs with metadata.")
     if len(metadata) != len(epochs):

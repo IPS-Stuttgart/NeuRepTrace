@@ -13,6 +13,8 @@ from typing import Any
 
 import pandas as pd
 
+from neureptrace._csv import read_metadata_csv
+
 from neureptrace.io.dataset import EpochDataset
 from neureptrace.io.fieldtrip_mat import load_fieldtrip_mat_epochs
 
@@ -401,7 +403,7 @@ def _load_single_mne_epochs_dataset(epochs_path: Path, metadata_csv: Path | None
     epochs = mne.read_epochs(epochs_path, preload=True, verbose="error")
     metadata = epochs.metadata.copy() if epochs.metadata is not None else None
     if metadata_csv is not None:
-        metadata = pd.read_csv(metadata_csv)
+        metadata = read_metadata_csv(metadata_csv)
     if metadata is None:
         metadata = pd.DataFrame(index=range(len(epochs)))
     if len(metadata) != len(epochs):

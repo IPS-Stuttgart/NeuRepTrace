@@ -12,6 +12,8 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
+from neureptrace.decoding._probabilities import decision_weights as _decision_probabilities, validated_probabilities
+
 SOURCE_DOMAIN_ENSEMBLE_PROTOCOL = "source_domain_probability_ensemble"
 SOURCE_DOMAIN_ENSEMBLE_CATEGORY_1 = "1_strict_source_only"
 SOURCE_DOMAIN_ENSEMBLE_CATEGORY_2 = "2_unlabeled_target_adaptive"
@@ -199,8 +201,7 @@ def _covariance(matrix: np.ndarray) -> np.ndarray:
 
 def _aligned_probabilities(model: BaseEstimator, features: np.ndarray, *, classes: np.ndarray, epsilon: float) -> np.ndarray:
     if hasattr(model, "predict_proba"):
-        raw = np.asarray(model.predict_proba(features), dtype=float)
-        raw = _validate_predict_proba_output(raw, expected_rows=features.shape[0])
+        raw = validated_probabilities(model.predict_proba(features), features, tolerance=PREDICT_PROBA_TOLERANCE)
         model_classes = np.asarray(getattr(model, "classes_", classes), dtype=object)
     elif hasattr(model, "decision_function"):
         raw, model_classes = _decision_probabilities(model, features, classes)
@@ -223,49 +224,6 @@ def _aligned_probabilities(model: BaseEstimator, features: np.ndarray, *, classe
         if class_label in class_to_column:
             aligned[:, class_to_column[class_label]] = raw[:, source_column]
     return _normalize_probability_rows(aligned, epsilon=epsilon)
-
-
-def _validate_predict_proba_output(probabilities: np.ndarray, *, expected_rows: int) -> np.ndarray:
-    matrix = np.asarray(probabilities, dtype=float)
-    if matrix.ndim != 2:
-        raise ValueError("predict_proba output must be a two-dimensional matrix.")
-    if matrix.shape[0] != expected_rows:
-        raise ValueError("predict_proba output must contain one row per feature row.")
-    if not np.all(np.isfinite(matrix)):
-        raise ValueError("predict_proba output must contain only finite values.")
-    tolerance = PREDICT_PROBA_TOLERANCE
-    if np.any(matrix < -tolerance) or np.any(matrix > 1.0 + tolerance):
-        raise ValueError("predict_proba output values must lie between 0 and 1.")
-    row_sums = np.sum(matrix, axis=1)
-    if not np.allclose(row_sums, 1.0, rtol=0.0, atol=tolerance):
-        raise ValueError("predict_proba output rows must sum to 1.")
-    return np.clip(matrix, 0.0, 1.0)
-
-
-def _decision_probabilities(model: BaseEstimator, features: np.ndarray, classes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    scores = np.asarray(model.decision_function(features), dtype=float)
-    model_classes = np.asarray(getattr(model, "classes_", ()), dtype=object)
-    if scores.ndim == 1:
-        if model_classes.size == 0:
-            if classes.shape[0] != 2:
-                raise ValueError("Binary decision_function alignment requires model.classes_ when the global class set is not binary.")
-            model_classes = classes
-        if model_classes.shape[0] != 2:
-            raise ValueError("One-dimensional decision_function output requires exactly two model classes.")
-        scores = np.column_stack([-scores, scores])
-    elif scores.ndim == 2:
-        if model_classes.size == 0:
-            if scores.shape[1] != classes.shape[0]:
-                raise ValueError("Multiclass decision_function alignment requires model.classes_ when output width differs from the global class count.")
-            model_classes = classes
-    else:
-        raise ValueError("decision_function output must be one- or two-dimensional.")
-    if scores.shape[0] != features.shape[0]:
-        raise ValueError("decision_function output must contain one row per feature row.")
-    if scores.shape[1] != model_classes.shape[0]:
-        raise ValueError("decision_function output width must match model.classes_.")
-    shifted = scores - np.max(scores, axis=1, keepdims=True)
-    return np.exp(np.clip(shifted, -50.0, 50.0)), model_classes
 
 
 def _normalize_probability_rows(probabilities: np.ndarray, *, epsilon: float) -> np.ndarray:

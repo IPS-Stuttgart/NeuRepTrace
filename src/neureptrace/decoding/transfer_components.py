@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
+from neureptrace.decoding._probabilities import probabilities_or_none as _predict_probabilities_or_none
 from scipy.linalg import eigh
 from sklearn.base import BaseEstimator, clone
 from sklearn.linear_model import LogisticRegression
@@ -376,18 +377,6 @@ def _metadata(*, cfg: TransferComponentConfig, n_source: int, n_target: int, ori
         "transfer_component_standardize_scope": cfg.standardize_scope,
         "transfer_component_eigenvalues": "|".join(f"{float(value):.12g}" for value in eigenvalues),
     }
-
-
-def _predict_probabilities_or_none(model: BaseEstimator, features: np.ndarray) -> np.ndarray | None:
-    if hasattr(model, "predict_proba"):
-        return _normalize_probability_rows(np.asarray(model.predict_proba(features), dtype=float))
-    if hasattr(model, "decision_function"):
-        scores = np.asarray(model.decision_function(features), dtype=float)
-        if scores.ndim == 1:
-            scores = np.column_stack([-scores, scores])
-        shifted = scores - np.max(scores, axis=1, keepdims=True)
-        return _normalize_probability_rows(np.exp(np.clip(shifted, -50.0, 50.0)))
-    return None
 
 
 def _normalize_probability_rows(probabilities: np.ndarray) -> np.ndarray:

@@ -356,6 +356,7 @@ def run_time_resolved_decode(
             source_observation_paths,
             profile="generic",
             require_normalized=True,
+            identifier_columns=ensemble_baseline_group_columns or (),
         )
         ensemble = ensemble_probability_observations(
             observations,

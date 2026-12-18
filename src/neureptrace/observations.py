@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+from neureptrace._probability_labels import _numeric_probability_labels, _probability_sort_key
+from neureptrace.observation_schema import DEFAULT_PROBABILITY_TOLERANCE
 
 STANDARD_OBSERVATION_COLUMNS: tuple[str, ...] = (
     "subject",
@@ -43,6 +46,16 @@ STANDARD_OBSERVATION_COLUMNS: tuple[str, ...] = (
 
 def _stable_json_default(value: object) -> object:
     """Return a deterministic JSON representation for otherwise unsupported values."""
+    if isinstance(value, np.ndarray):
+        array = np.asarray(value)
+        payload = {"dtype": array.dtype.str, "shape": list(array.shape)}
+        if array.dtype.hasobject:
+            payload["values"] = array.tolist()
+        else:
+            payload["content_sha256"] = hashlib.sha256(array.tobytes(order="C")).hexdigest()
+        return {"__numpy_array__": payload}
+    if isinstance(value, Iterator):
+        return list(value)
     if isinstance(value, (set, frozenset)):
         return sorted(
             value,
@@ -62,18 +75,6 @@ def stable_hash(payload: object, *, length: int = 16) -> str:
     return hashlib.sha256(encoded).hexdigest()[:length]
 
 
-def _probability_sort_key(column: str) -> tuple[int, str]:
-    suffix = column.removeprefix("prob_class_")
-    return (int(suffix), suffix) if suffix.isdigit() else (10_000, suffix)
-
-
-def _numeric_probability_labels(columns: Sequence[str]) -> tuple[int, ...] | None:
-    suffixes = tuple(column.removeprefix("prob_class_") for column in columns)
-    if not all(suffix.isdigit() for suffix in suffixes):
-        return None
-    return tuple(int(suffix) for suffix in suffixes)
-
-
 def _duplicate_probability_labels(labels: Sequence[int]) -> list[int]:
     seen: set[int] = set()
     duplicates: list[int] = []
@@ -86,7 +87,7 @@ def _duplicate_probability_labels(labels: Sequence[int]) -> list[int]:
 
 def probability_columns(frame: pd.DataFrame) -> tuple[str, ...]:
     """Return ``prob_class_*`` columns in class-index order."""
-    columns = tuple(sorted((column for column in frame.columns if column.startswith("prob_class_")), key=_probability_sort_key))
+    columns = tuple(sorted((column for column in frame.columns if isinstance(column, str) and column.startswith("prob_class_")), key=_probability_sort_key))
     labels = _numeric_probability_labels(columns)
     if labels is not None:
         duplicates = _duplicate_probability_labels(labels)
@@ -110,52 +111,77 @@ def _value_at(values: Sequence[object] | np.ndarray | pd.Series | None, index: i
     return value
 
 
-def _integer_input_array(values: object, *, name: str) -> np.ndarray:
-    """Materialize an integer-valued sample vector without numeric narrowing."""
-    message = f"{name} must have shape (n_samples,)."
-    if isinstance(values, np.ndarray) or hasattr(values, "__array__"):
-        array = np.asarray(values)
-    elif isinstance(values, (str, bytes)):
-        raise ValueError(message)
-    else:
-        try:
-            array = np.asarray(list(values))
-        except (TypeError, ValueError) as exc:
-            raise ValueError(message) from exc
-    if array.ndim == 2 and array.shape[1] == 1:
-        array = array.reshape(-1)
-    if array.ndim != 1:
-        raise ValueError(message)
-    return array
+def _contains_kind(values: object, kind: str) -> bool:
+    """Check inputs before a float conversion can discard booleans or imaginary parts."""
+    if isinstance(values, (list, tuple)):
+        return any(_contains_kind(value, kind) for value in values)
+    array = np.asarray(values)
+    if array.dtype.kind == "O" and (isinstance(values, np.ndarray) or hasattr(values, "__array__")):
+        return any(_contains_kind(value, kind) for value in array.flat)
+    return array.dtype.kind == kind
+
+
+def _probability_array(values: object, *, name: str = "Probability observations") -> np.ndarray:
+    if _contains_kind(values, "b"):
+        raise ValueError(f"{name} must be numeric, not boolean.")
+    if _contains_kind(values, "c"):
+        raise ValueError(f"{name} must be real-valued, not complex.")
+    try:
+        return np.asarray(values, dtype=float)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{name} must be numeric.") from exc
+
+
+def _decoded_probabilities(values: object) -> np.ndarray:
+    probabilities = _probability_array(values, name="from_decoded_fold probabilities")
+    if probabilities.ndim != 2:
+        raise ValueError("probabilities must have shape (n_samples, n_classes).")
+    if not np.isfinite(probabilities).all():
+        raise ValueError("from_decoded_fold probabilities must be finite.")
+    if np.any(probabilities < 0.0):
+        raise ValueError("from_decoded_fold probabilities must be non-negative.")
+    if np.any(probabilities > 1.0):
+        raise ValueError("from_decoded_fold probabilities must not exceed 1.0.")
+    sums = probabilities.sum(axis=1)
+    bad = np.flatnonzero(np.abs(sums - 1.0) > DEFAULT_PROBABILITY_TOLERANCE)
+    if bad.size:
+        raise ValueError(
+            "from_decoded_fold probability rows must sum to 1.0 within tolerance "
+            f"{DEFAULT_PROBABILITY_TOLERANCE:g}, example row sums: {sums[bad[:5]].tolist()}"
+        )
+    return probabilities
 
 
 def _coerce_integer_vector(values: object, *, name: str) -> np.ndarray:
-    """Return a one-dimensional integer vector without truncating invalid values."""
-    array = _integer_input_array(values, name=name)
-    coerced: list[int] = []
-    integer_bounds = np.iinfo(np.int_)
-    for value in array.tolist():
-        if isinstance(value, np.generic):
+    """Validate labels and indices before conversion, including mixed Python lists."""
+    prefix = f"from_decoded_fold {name}"
+    if _contains_kind(values, "b"):
+        raise ValueError(f"{prefix} must contain integer values, not boolean flags. Inputs must be integer-valued.")
+    if _contains_kind(values, "c"):
+        raise ValueError(f"{prefix} must contain real integer-valued values, not complex values.")
+    array = np.asarray(values, dtype=object)
+    shape_error = f"{prefix} must be a one-dimensional integer-valued vector."
+    if array.ndim != 1:
+        raise ValueError(shape_error)
+    invalid = f"{prefix} must contain finite integer values. Inputs must be integer-valued."
+    limits = np.iinfo(np.int_)
+    result = np.empty(len(array), dtype=int)
+    for index, value in enumerate(array):
+        if isinstance(value, np.ndarray):
+            if value.ndim != 0:
+                raise ValueError(shape_error)
             value = value.item()
-        if isinstance(value, (bool, np.bool_)):
-            raise ValueError(f"{name} must contain integer values, not boolean flags.")
-        if isinstance(value, (complex, np.complexfloating)):
-            raise ValueError(f"{name} must contain real integer values, not complex values.")
         try:
-            numeric = float(value)
             integer = int(value)
+            numeric = float(value)
         except (TypeError, ValueError, OverflowError) as exc:
-            raise ValueError(f"{name} must contain finite integer values.") from exc
-        if (
-            not np.isfinite(numeric)
-            or numeric % 1.0 != 0.0
-            or integer != numeric
-            or integer < integer_bounds.min
-            or integer > integer_bounds.max
-        ):
-            raise ValueError(f"{name} must contain finite integer values.")
-        coerced.append(integer)
-    return np.asarray(coerced, dtype=int)
+            raise ValueError(invalid) from exc
+        if not int(limits.min) <= integer <= int(limits.max):
+            raise ValueError(f"{prefix} values must fit the platform integer range.")
+        if not np.isfinite(numeric) or numeric != integer:
+            raise ValueError(invalid)
+        result[index] = integer
+    return result
 
 
 def _validate_class_indices(values: np.ndarray, *, n_classes: int, name: str) -> None:
@@ -252,12 +278,10 @@ class ProbabilityObservationTable:
         model_hash: str = "",
     ) -> "ProbabilityObservationTable":
         """Build canonical rows from held-out fold predictions."""
-        probabilities = np.asarray(probabilities, dtype=float)
+        probabilities = _decoded_probabilities(probabilities)
         test_labels = _coerce_integer_vector(test_labels, name="test_labels")
         predictions = _coerce_integer_vector(predictions, name="predictions")
         test_indices = _coerce_integer_vector(test_indices, name="test_indices")
-        if probabilities.ndim != 2:
-            raise ValueError("probabilities must have shape (n_samples, n_classes).")
         if probabilities.shape[0] != len(test_labels) or probabilities.shape[0] != len(predictions) or probabilities.shape[0] != len(test_indices):
             raise ValueError("probabilities, labels, predictions, and test_indices must contain the same number of samples.")
         if probabilities.shape[1] != len(class_names):
@@ -266,12 +290,11 @@ class ProbabilityObservationTable:
         _validate_class_indices(test_labels, n_classes=n_classes, name="test_labels")
         _validate_class_indices(predictions, n_classes=n_classes, name="predictions")
         _validate_nonnegative_indices(test_indices, name="test_indices")
-        if original_indices is None:
-            original_indices = np.arange(int(test_indices.max(initial=-1)) + 1)
-        original_indices = np.asarray(original_indices)
-        if original_indices.ndim == 0:
-            raise ValueError("original_indices must be an indexable sequence.")
-        _validate_lookup_bounds(test_indices, lookup_length=len(original_indices), index_name="test_indices", lookup_name="original_indices")
+        if original_indices is not None:
+            original_indices = np.asarray(original_indices)
+            if original_indices.ndim == 0:
+                raise ValueError("original_indices must be an indexable sequence.")
+            _validate_lookup_bounds(test_indices, lookup_length=len(original_indices), index_name="test_indices", lookup_name="original_indices")
         _validate_optional_lookup_bounds(test_indices, session_values, lookup_name="session_values")
         _validate_optional_lookup_bounds(test_indices, group_values, lookup_name="group_values")
 
@@ -279,7 +302,7 @@ class ProbabilityObservationTable:
         for local_position, filtered_index in enumerate(test_indices):
             true_label = int(test_labels[local_position])
             predicted_label = int(predictions[local_position])
-            sample_index = _value_at(original_indices, int(filtered_index))
+            sample_index = _value_at(original_indices, int(filtered_index), default=int(filtered_index))
             row: dict[str, object] = {
                 "subject": "" if subject is None else subject,
                 "session": _value_at(session_values, int(filtered_index)),

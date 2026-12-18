@@ -18,10 +18,21 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import accuracy_score, balanced_accuracy_score, log_loss
 
-from neureptrace.metrics import brier_score_multiclass, expected_calibration_error
-from neureptrace.observations import ProbabilityObservationTable, probability_columns, stable_hash
+from sklearn.metrics import balanced_accuracy_score, log_loss
+
+from neureptrace._csv import read_identifier_csv
+from neureptrace._ensemble_metrics import (
+    _check_probabilities,
+    _classification_metrics,
+    _iter_metric_groups,
+    _reject_array_scalar_control,
+    _top_k_accuracy_from_label_values,
+    _unit_weights,
+    _validate_positive_integer,
+)
+from neureptrace._probability_labels import _exact_integer_labels, _label_values
+from neureptrace.observations import ProbabilityObservationTable, _contains_kind, _probability_array, probability_columns, stable_hash
 
 DEFAULT_CANDIDATE_COLUMN = "decoder"
 DEFAULT_WEIGHTING = "stacked"
@@ -63,6 +74,8 @@ _STACKING_METADATA_COLUMNS = (
     "source_oof_pooling",
     "source_oof_balanced_accuracy",
     "source_oof_log_loss",
+    "source_oof_temperature",
+    "source_oof_alignment_columns",
 )
 
 
@@ -96,13 +109,6 @@ def _class_suffixes(prob_columns: Sequence[str]) -> tuple[str, ...]:
     return tuple(column.removeprefix("prob_class_") for column in prob_columns)
 
 
-def _label_values(prob_columns: Sequence[str]) -> tuple[int, ...]:
-    suffixes = _class_suffixes(prob_columns)
-    if not all(suffix.isdigit() for suffix in suffixes):
-        return tuple(range(len(prob_columns)))
-    return tuple(int(suffix) for suffix in suffixes)
-
-
 def _class_columns_for_probabilities(frame: pd.DataFrame, prob_columns: Sequence[str]) -> tuple[str, ...]:
     return tuple(column for column in (f"class_{suffix}" for suffix in _class_suffixes(prob_columns)) if column in frame.columns)
 
@@ -115,18 +121,9 @@ def _label_present_mask(labels: Sequence[object] | np.ndarray | pd.Series) -> pd
 def _integer_label_array(labels: Sequence[object] | np.ndarray | pd.Series, *, name: str) -> np.ndarray:
     """Return labels as integer values after rejecting lossy numeric casts."""
 
-    numeric = pd.to_numeric(pd.Series(labels), errors="coerce")
-    if numeric.isna().any():
-        raise ValueError(f"{name} values must be numeric.")
-    values = numeric.to_numpy(dtype=float)
-    if not np.isfinite(values).all():
-        raise ValueError(f"{name} values must be finite.")
-    rounded = np.rint(values)
-    integer_like = np.isclose(values, rounded, rtol=0.0, atol=1.0e-12)
-    if not bool(integer_like.all()):
-        bad_rows = numeric.index[~integer_like].tolist()[:5]
-        raise ValueError(f"{name} values must be integer-valued; fractional values at row(s) {bad_rows}.")
-    return rounded.astype(int)
+    if _contains_kind(labels, "b"):
+        raise ValueError(f"{name} values must be numeric, not boolean.")
+    return _exact_integer_labels(labels, label_name=name)
 
 
 def _label_positions(
@@ -275,10 +272,12 @@ def _renormalize_probabilities(
     min_probability: float = DEFAULT_MIN_PROBABILITY,
     require_normalized: bool = True,
 ) -> np.ndarray:
+    _check_probabilities(values)
     probabilities = np.asarray(values, dtype=float)
     if probabilities.ndim != 2:
         raise ValueError("Probability values must be a two-dimensional matrix.")
-    if isinstance(min_probability, (bool, np.bool_)):
+    _reject_array_scalar_control(min_probability, name="min_probability")
+    if isinstance(min_probability, (bool, np.bool_, complex, np.complexfloating)):
         raise ValueError("min_probability must lie in (0, 1).")
     try:
         min_probability_value = float(min_probability)
@@ -309,6 +308,7 @@ def _renormalize_probabilities(
 
 
 def _validate_probability_matrix(values: np.ndarray, *, context: str = "Probability values") -> np.ndarray:
+    _check_probabilities(values, context=context)
     probabilities = np.asarray(values, dtype=float)
     if probabilities.ndim != 2:
         raise ValueError(f"{context} must be a two-dimensional matrix.")
@@ -332,49 +332,14 @@ def _validate_probability_matrix(values: np.ndarray, *, context: str = "Probabil
 def _top_k_accuracy(probabilities: np.ndarray, labels: np.ndarray, *, k: int) -> float:
     if len(labels) == 0:
         return float("nan")
-    effective_k = min(_validate_positive_integer(k, name="k"), probabilities.shape[1])
-    top_columns = np.argsort(probabilities, axis=1)[:, ::-1][:, :effective_k]
-    return float(np.mean(np.any(top_columns == labels[:, None], axis=1)))
-
-
-def _top_k_accuracy_from_label_values(
-    probabilities: np.ndarray,
-    true_labels: np.ndarray,
-    label_values: Sequence[int],
-    *,
-    k: int,
-) -> float:
-    """Return top-k accuracy when probability columns use arbitrary label ids."""
-
-    probabilities = np.asarray(probabilities, dtype=float)
-    true_labels = np.asarray(true_labels, dtype=int).reshape(-1)
-    label_values_array = np.asarray(label_values, dtype=int)
-    if probabilities.ndim != 2:
-        raise ValueError("probabilities must be a two-dimensional array.")
-    if probabilities.shape[0] != true_labels.shape[0]:
-        raise ValueError("probabilities and true_labels must contain the same number of rows.")
-    if probabilities.shape[1] != label_values_array.shape[0]:
-        raise ValueError("label_values must contain one label per probability column.")
-    effective_k = min(_validate_positive_integer(k, name="k"), probabilities.shape[1])
-    top_positions = np.argsort(probabilities, axis=1)[:, ::-1][:, :effective_k]
-    top_labels = label_values_array[top_positions]
-    return float(np.mean(np.any(top_labels == true_labels[:, None], axis=1)))
-
-
-def _validate_positive_integer(value: int, *, name: str) -> int:
-    if isinstance(value, (bool, np.bool_)):
-        raise ValueError(f"{name} must be a positive integer.")
-    try:
-        numeric = float(value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"{name} must be a positive integer.") from exc
-    if not np.isfinite(numeric) or numeric % 1.0 != 0.0 or numeric < 1.0:
-        raise ValueError(f"{name} must be a positive integer.")
-    return int(numeric)
+    if _contains_kind(labels, "b"):
+        raise ValueError("labels values must be numeric, not boolean.")
+    return _top_k_accuracy_from_label_values(probabilities, labels, range(np.shape(probabilities)[1]), k=k)
 
 
 def _validate_positive_finite_float(value: float, *, name: str) -> float:
-    if isinstance(value, (bool, np.bool_)):
+    _reject_array_scalar_control(value, name=name)
+    if isinstance(value, (bool, np.bool_, complex, np.complexfloating)):
         raise ValueError(f"{name} must be positive and finite.")
     try:
         numeric = float(value)
@@ -428,6 +393,7 @@ def align_probability_cube(
     prob_columns = probability_columns(observations)
     if not prob_columns:
         raise ValueError("Observation table must contain prob_class_* columns.")
+    _check_probabilities(observations.loc[:, list(prob_columns)])
     if candidate_column not in observations.columns:
         raise ValueError(f"Observation table is missing candidate column {candidate_column!r}.")
     if require_labels and "true_label" not in observations.columns:
@@ -457,6 +423,11 @@ def align_probability_cube(
         aligned = reference.loc[:, list(keys)].copy()
         for candidate in candidates:
             subset = subsets[candidate]
+            if len(subset) > len(reference):
+                raise ValueError(
+                    f"Candidate {candidate!r} does not align one-to-one with {candidates[0]!r}: "
+                    f"has {len(subset) - len(reference)} extra alignment-key row(s)."
+                )
             checked_identity_columns = tuple(column for column in identity_columns if column not in keys and column in subset.columns and column in reference.columns)
             renamed_columns = {column: f"{column}__{candidate}" for column in (*prob_columns, *checked_identity_columns)}
             renamed = subset.loc[:, [*keys, *prob_columns, *checked_identity_columns]].rename(columns=renamed_columns)
@@ -549,6 +520,7 @@ def fit_stacking_weights(
     """
 
     pooling = _normalize_pooling(pooling, allow_auto=False)
+    _check_probabilities(probability_cube)
     cube = np.asarray(probability_cube, dtype=float)
     labels = _integer_label_array(labels, name="labels")
     if cube.ndim != 3:
@@ -604,15 +576,14 @@ def combine_probability_cube(
     """Return the weighted, row-normalized probability matrix for a candidate cube."""
 
     pooling = _normalize_pooling(pooling, allow_auto=False)
+    _check_probabilities(probability_cube)
     cube = np.asarray(probability_cube, dtype=float)
-    weights_array = np.asarray(weights, dtype=float).reshape(-1)
+    weights_array = _probability_array(weights, name="weights").reshape(-1)
     if cube.ndim != 3:
         raise ValueError("probability_cube must have shape (n_candidates, n_samples, n_classes).")
     if weights_array.shape[0] != cube.shape[0]:
         raise ValueError("weights must contain one value per candidate.")
-    if not np.isfinite(weights_array).all() or (weights_array < 0.0).any() or float(weights_array.sum()) <= 0.0:
-        raise ValueError("weights must be finite non-negative values with positive sum.")
-    weights_array = weights_array / float(weights_array.sum())
+    weights_array = _unit_weights(weights_array, name="weights")
     normalized = np.stack([_renormalize_probabilities(candidate, min_probability=min_probability) for candidate in cube], axis=0)
     if pooling == "linear":
         pooled = np.tensordot(weights_array, normalized, axes=(0, 0))
@@ -707,6 +678,7 @@ def fit_source_oof_stacking(
     if weighting not in WEIGHTING_MODES:
         raise ValueError(f"Unknown weighting {weighting!r}; choose one of {sorted(WEIGHTING_MODES)}.")
     pooling = _normalize_pooling(pooling)
+    _check_probabilities(source_probability_cube)
     cube = np.asarray(source_probability_cube, dtype=float)
     labels = _integer_label_array(source_labels, name="source_labels")
     if cube.ndim != 3:
@@ -811,7 +783,7 @@ def stack_probability_observations(
     output = target.base.copy()
     label_values = target.label_values
     predicted_positions = probabilities.argmax(axis=1)
-    predicted_labels = np.asarray([label_values[position] for position in predicted_positions], dtype=int)
+    predicted_labels = np.asarray(label_values, dtype=np.int64)[predicted_positions]
 
     true_probabilities: np.ndarray
     correctness: np.ndarray
@@ -875,50 +847,31 @@ def summarize_stacked_metrics(observations: pd.DataFrame) -> pd.DataFrame:
     if "true_label" not in observations.columns or not prob_columns:
         raise ValueError("Stacked observations must contain true_label and prob_class_* columns.")
     label_values = _label_values(prob_columns)
-    label_value_set = set(label_values)
+    _check_probabilities(observations.loc[:, list(prob_columns)])
     group_columns = [column for column in _METRIC_GROUP_COLUMNS if column in observations.columns]
     rows: list[dict[str, object]] = []
-    for group_key, group in observations.groupby(group_columns, dropna=False, sort=True):
-        if len(group_columns) == 1 and not isinstance(group_key, tuple):
-            group_key = (group_key,)
+    for row, group in _iter_metric_groups(observations, group_columns):
+        context = f"metric group {row}" if group_columns else "the global metric summary"
         probabilities = _validate_probability_matrix(
             group.loc[:, list(prob_columns)].to_numpy(dtype=float),
-            context=f"Probability values for metric group {dict(zip(group_columns, group_key, strict=True))}",
+            context=f"Probability values for {context}",
         )
-        true_label_values = _integer_label_array(group["true_label"], name="true_label")
-        missing_labels = sorted(set(int(label) for label in true_label_values if int(label) not in label_value_set))
-        if missing_labels:
-            raise ValueError(f"true_label values must index probability labels {list(label_values)}; missing labels: {missing_labels[:5]}")
-        true_positions = _label_positions(true_label_values, label_values)
-        predicted_label_values = np.asarray([label_values[position] for position in probabilities.argmax(axis=1)], dtype=int)
-        group_context = dict(zip(group_columns, group_key, strict=True))
-        row = dict(zip(group_columns, group_key, strict=True))
-        row.update(
-            {
-                "accuracy": float(accuracy_score(true_label_values, predicted_label_values)),
-                "balanced_accuracy": float(balanced_accuracy_score(true_label_values, predicted_label_values)),
-                "top2_accuracy": _top_k_accuracy_from_label_values(probabilities, true_label_values, label_values, k=2),
-                "top3_accuracy": _top_k_accuracy_from_label_values(probabilities, true_label_values, label_values, k=3),
-                "log_loss": float(log_loss(true_label_values, probabilities, labels=list(label_values))),
-                "brier": float(brier_score_multiclass(probabilities, true_positions)),
-                "ece": float(expected_calibration_error(probabilities, true_positions)),
-                "n_test": int(len(group)),
-                "n_classes": int(len(prob_columns)),
-            }
-        )
+        true_positions = _label_positions(group["true_label"], label_values)
+        row.update(_classification_metrics(probabilities, true_positions))
+        row.update(n_test=len(group), n_classes=len(prob_columns))
         for column in _STACKING_METADATA_COLUMNS:
             if column not in group.columns:
                 row[column] = ""
                 continue
             values = group[column].drop_duplicates()
             if len(values) > 1:
-                raise ValueError(f"Stacking metadata column {column!r} is inconsistent within metric group {group_context}.")
+                raise ValueError(f"Stacking metadata column {column!r} is inconsistent within {context}.")
             row[column] = "" if values.empty else values.iloc[0]
         rows.append(row)
     return pd.DataFrame(rows)
 
 
-def _read_csv_inputs(paths: Sequence[str | Path]) -> pd.DataFrame:
+def _read_csv_inputs(paths: Sequence[str | Path], *, identifiers: Sequence[str] = ()) -> pd.DataFrame:
     frames: list[pd.DataFrame] = []
     for pattern in paths:
         matches = sorted(glob.glob(str(pattern)))
@@ -926,7 +879,7 @@ def _read_csv_inputs(paths: Sequence[str | Path]) -> pd.DataFrame:
             matches = [str(pattern)]
         if not matches:
             raise FileNotFoundError(f"No CSV files match {pattern!r}.")
-        frames.extend(pd.read_csv(path) for path in matches)
+        frames.extend(read_identifier_csv(path, identifier_columns=identifiers) for path in matches)
     if not frames:
         raise ValueError("No CSV inputs were provided.")
     return pd.concat(frames, ignore_index=True)
@@ -969,8 +922,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        source_oof = _read_csv_inputs(args.source_oof)
-        target = _read_csv_inputs(args.target)
+        identifiers = (args.candidate_column, *(args.alignment_columns or ()))
+        source_oof = _read_csv_inputs(args.source_oof, identifiers=identifiers)
+        target = _read_csv_inputs(args.target, identifiers=identifiers)
         stacked = stack_probability_observations(
             source_oof,
             target,

@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import inspect
 from collections.abc import Callable, Sequence
 from typing import Any
 
 import numpy as np
+
 from sklearn.base import BaseEstimator, ClassifierMixin, TransformerMixin
-from sklearn.calibration import CalibratedClassifierCV
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA as SklearnPCA
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
@@ -20,11 +19,16 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import LinearSVC
 
+from neureptrace._decoding_adaptive_calibration import AdaptiveCalibratedClassifierCV
+from neureptrace.decoding._probabilities import real_scores, validated_probabilities
+from neureptrace.decoding._splits import cv_vector, minimum_class_group_count
 from neureptrace.decoding.brain_decoder import BrainDecoder as BrainDecoder
 from neureptrace.decoding.brain_probe import BrainProbe as BrainProbe
 from neureptrace.decoding.brain_models import build_brain_model as build_brain_model
 from neureptrace.decoding.classifiers import (
     CLASSIFIER_REGISTRY,
+    _logistic_regularization_kwargs,
+    _positive_float_classifier_param,
     get_default_classifier_param,
     train_multiclass_classifier,
 )
@@ -153,18 +157,6 @@ class PCA(SklearnPCA):
         self.requested_n_components_ = requested_n_components
         self.effective_n_components_ = getattr(self, "n_components_", effective_n_components)
         return result
-
-
-def _positive_float_classifier_param(
-    classifier_param: Any,
-    *,
-    default: float,
-    name: str,
-) -> float:
-    value = default if classifier_param is None else float(classifier_param)
-    if not np.isfinite(value) or value <= 0.0:
-        raise ValueError(f"{name} must be a positive finite value.")
-    return value
 
 
 def _registry_decoder_lookup() -> dict[str, str]:
@@ -639,25 +631,6 @@ class HierarchicalThreeClassLogistic(ClassifierMixin, BaseEstimator):
         return self.classes_[np.argmax(self.predict_proba(features), axis=1)]
 
 
-def _make_registry_decoder_pipeline(
-    name: str,
-    *,
-    feature_preprocessor: str = "none",
-    pca_components: int | float | str | None = None,
-    classifier_param: Any = None,
-    random_state: int | None = 13,
-):
-    return make_pipeline(
-        StandardScaler(),
-        *_feature_preprocessor_steps(feature_preprocessor, pca_components),
-        RegistryDecoder(
-            normalize_registry_decoder_name(name),
-            classifier_param=classifier_param,
-            random_state=random_state,
-        ),
-    )
-
-
 def _registry_tuning_param_grid(name: str, c_grid: Sequence[float]) -> dict[str, Sequence[Any]]:
     registry_name = normalize_registry_decoder_name(name)
     if registry_name in {"multiclass-svm", "multiclass-svm-weighted", "multinomial-logistic", "multinomial-logistic-weighted"}:
@@ -667,10 +640,6 @@ def _registry_tuning_param_grid(name: str, c_grid: Sequence[float]) -> dict[str,
     if registry_name in {"random-forest", "gradient-boosting", "xgboost"}:
         return {"registrydecoder__classifier_param": (50, 100, 200)}
     return {}
-
-
-def _calibrated_param_grid(estimator, param_grid: dict[str, Sequence[Any]]) -> dict[str, Sequence[Any]]:
-    return {_calibrated_estimator_param(estimator, parameter): values for parameter, values in param_grid.items()}
 
 
 def make_logistic_decoder(
@@ -714,7 +683,6 @@ def make_decoder(
     """
     normalized = normalize_decoder_name(name)
     emission_mode = normalize_emission_mode(emission_mode)
-    feature_steps = _feature_preprocessor_steps(feature_preprocessor, pca_components)
 
     if tune_hyperparameters:
         return make_tuned_decoder(
@@ -730,203 +698,83 @@ def make_decoder(
             random_state=random_state,
         )
 
-    if normalized == "logistic":
-        c_value = _positive_float_classifier_param(classifier_param, default=1.0, name="LogisticRegression C")
-        return make_pipeline(
-            StandardScaler(),
-            *feature_steps,
+    feature_steps = _feature_preprocessor_steps(feature_preprocessor, pca_components, random_state=random_state)
+    calibrate = False
+    if normalized in {"logistic", "sparse_logistic", "elastic_net_logistic"}:
+        regularization = {}
+        if normalized == "sparse_logistic":
+            regularization = _logistic_regularization_kwargs(1.0)
+        elif normalized == "elastic_net_logistic":
+            regularization = _logistic_regularization_kwargs(DEFAULT_ELASTIC_NET_L1_RATIO)
+        classifier = LogisticRegression(
+            class_weight="balanced",
+            C=_positive_float_classifier_param(classifier_param, default=1.0, name="LogisticRegression C"),
+            max_iter=max_iter,
+            random_state=random_state,
+            solver="lbfgs" if normalized == "logistic" else "saga",
+            **regularization,
+        )
+    elif normalized == "gaussian_nb":
+        classifier = GaussianNB()
+    elif normalized == "lda":
+        classifier = LinearDiscriminantAnalysis(solver="svd")
+    elif normalized == "shrinkage_lda":
+        classifier = LinearDiscriminantAnalysis(solver="lsqr", shrinkage="auto")
+    elif normalized == "ridge":
+        classifier = RidgeClassifier(class_weight="balanced", max_iter=max_iter, random_state=random_state)
+        calibrate = True
+    elif normalized in {"linear_svm", "ovo_linear_svm", "ecoc_linear_svm"}:
+        c_value = _positive_float_classifier_param(classifier_param, default=1.0, name="LinearSVC C")
+        if normalized == "ecoc_linear_svm":
+            classifier = ECOCLinearSVC(C=c_value, max_iter=max_iter, random_state=random_state)
+        else:
+            classifier = LinearSVC(class_weight="balanced", C=c_value, max_iter=max_iter, random_state=random_state)
+            if normalized == "ovo_linear_svm":
+                classifier = OneVsOneClassifier(classifier)
+        calibrate = True
+    elif normalized == "ovo_logistic":
+        classifier = OneVsOneClassifier(
             LogisticRegression(
                 class_weight="balanced",
-                C=c_value,
+                C=_positive_float_classifier_param(classifier_param, default=1.0, name="LogisticRegression C"),
                 max_iter=max_iter,
+                random_state=random_state,
                 solver="lbfgs",
-            ),
-        )
-    if normalized == "sparse_logistic":
-        c_value = _positive_float_classifier_param(classifier_param, default=1.0, name="LogisticRegression C")
-        return make_pipeline(
-            StandardScaler(),
-            *feature_steps,
-            LogisticRegression(
-                class_weight="balanced",
-                penalty="l1",
-                C=c_value,
-                max_iter=max_iter,
-                random_state=13,
-                solver="saga",
-            ),
-        )
-    if normalized == "elastic_net_logistic":
-        c_value = _positive_float_classifier_param(classifier_param, default=1.0, name="LogisticRegression C")
-        return make_pipeline(
-            StandardScaler(),
-            *feature_steps,
-            LogisticRegression(
-                class_weight="balanced",
-                penalty="elasticnet",
-                C=c_value,
-                l1_ratio=DEFAULT_ELASTIC_NET_L1_RATIO,
-                max_iter=max_iter,
-                random_state=13,
-                solver="saga",
-            ),
-        )
-    if normalized == "gaussian_nb":
-        return make_pipeline(
-            StandardScaler(),
-            *feature_steps,
-            GaussianNB(),
-        )
-    if normalized == "lda":
-        return make_pipeline(
-            StandardScaler(),
-            *feature_steps,
-            LinearDiscriminantAnalysis(solver="svd"),
-        )
-    if normalized == "shrinkage_lda":
-        return make_pipeline(
-            StandardScaler(),
-            *feature_steps,
-            LinearDiscriminantAnalysis(solver="lsqr", shrinkage="auto"),
-        )
-    if normalized == "ridge":
-        ridge = make_pipeline(
-            StandardScaler(),
-            *feature_steps,
-            RidgeClassifier(
-                class_weight="balanced",
-                max_iter=max_iter,
-            ),
-        )
-        if emission_mode == "uncalibrated":
-            return ridge
-        return _make_calibrated_classifier(
-            ridge,
-            method="sigmoid",
-            cv=3,
-        )
-
-    if normalized == "linear_svm":
-        c_value = _positive_float_classifier_param(classifier_param, default=1.0, name="LinearSVC C")
-        linear_svm = make_pipeline(
-            StandardScaler(),
-            *feature_steps,
-            LinearSVC(
-                class_weight="balanced",
-                C=c_value,
-                max_iter=max_iter,
-            ),
-        )
-        if emission_mode == "uncalibrated":
-            return linear_svm
-        return _make_calibrated_classifier(
-            linear_svm,
-            method="sigmoid",
-            cv=3,
-        )
-
-    if normalized == "ovo_logistic":
-        c_value = _positive_float_classifier_param(classifier_param, default=1.0, name="LogisticRegression C")
-        ovo_logistic = make_pipeline(
-            StandardScaler(),
-            *feature_steps,
-            OneVsOneClassifier(
-                LogisticRegression(
-                    class_weight="balanced",
-                    C=c_value,
-                    max_iter=max_iter,
-                    random_state=random_state,
-                    solver="lbfgs",
-                )
-            ),
-        )
-        if emission_mode == "uncalibrated":
-            return ovo_logistic
-        return _make_calibrated_classifier(
-            ovo_logistic,
-            method="sigmoid",
-            cv=3,
-        )
-
-    if normalized in {"ovo_linear_svm", "ecoc_linear_svm"}:
-        c_value = _positive_float_classifier_param(classifier_param, default=1.0, name="LinearSVC C")
-        multiclass_svm = (
-            OneVsOneClassifier(
-                LinearSVC(
-                    class_weight="balanced",
-                    C=c_value,
-                    max_iter=max_iter,
-                    random_state=random_state,
-                )
-            )
-            if normalized == "ovo_linear_svm"
-            else ECOCLinearSVC(
-                C=c_value,
-                max_iter=max_iter,
-                random_state=random_state,
             )
         )
-        model = make_pipeline(
-            StandardScaler(),
-            *feature_steps,
-            multiclass_svm,
+        calibrate = True
+    elif normalized == "hierarchical_logistic":
+        classifier = HierarchicalThreeClassLogistic(
+            primary_class_index=1,
+            C=_positive_float_classifier_param(classifier_param, default=1.0, name="Hierarchical logistic C"),
+            max_iter=max_iter,
+            random_state=random_state,
         )
-        if emission_mode == "uncalibrated":
-            return model
-        return _make_calibrated_classifier(
-            model,
-            method="sigmoid",
-            cv=3,
-        )
-
-    if normalized == "hierarchical_logistic":
-        c_value = _positive_float_classifier_param(classifier_param, default=1.0, name="Hierarchical logistic C")
-        return make_pipeline(
-            StandardScaler(),
-            *feature_steps,
-            HierarchicalThreeClassLogistic(
-                primary_class_index=1,
-                C=c_value,
-                max_iter=max_iter,
-                random_state=random_state,
-            ),
-        )
-
-    if normalized == "torch_mlp":
+    elif normalized == "torch_mlp":
         weight_decay = _positive_float_classifier_param(
             classifier_param,
             default=1e-4,
             name="TorchMLP weight_decay",
+            allow_zero=True,
         )
-        return make_pipeline(
-            StandardScaler(),
-            *feature_steps,
-            TorchMLPClassifier(
-                max_iter=max_iter,
-                weight_decay=weight_decay,
-                random_state=random_state,
-            ),
-        )
-    if normalized == "dann":
+        classifier = TorchMLPClassifier(max_iter=max_iter, weight_decay=weight_decay, random_state=random_state)
+    elif normalized == "dann":
         raise ValueError(
             "The 'dann' decoder requires unlabeled target fold features and is only supported "
             "through run_time_resolved_decode / decode-from-config."
         )
+    else:
+        classifier = RegistryDecoder(
+            normalize_registry_decoder_name(normalized),
+            classifier_param=classifier_param,
+            random_state=random_state,
+        )
+        calibrate = True
 
-    registry_decoder = _make_registry_decoder_pipeline(
-        normalized,
-        feature_preprocessor=feature_preprocessor,
-        pca_components=pca_components,
-        classifier_param=classifier_param,
-        random_state=random_state,
-    )
-    if emission_mode == "uncalibrated":
-        return registry_decoder
-    return _make_calibrated_classifier(
-        registry_decoder,
-        method="sigmoid",
-        cv=3,
-    )
+    pipeline = make_pipeline(StandardScaler(), *feature_steps, classifier)
+    if calibrate and emission_mode == "calibrated":
+        return AdaptiveCalibratedClassifierCV(estimator=pipeline, method="sigmoid", cv=3)
+    return pipeline
 
 
 def make_tuned_decoder(
@@ -956,66 +804,24 @@ def make_tuned_decoder(
     emission_mode = normalize_emission_mode(emission_mode)
     scoring = normalize_tuning_scoring(scoring)
     c_grid = parse_c_grid(c_grid)
-    feature_steps = _feature_preprocessor_steps(feature_preprocessor, pca_components)
-
-    if normalized == "logistic":
-        estimator = make_pipeline(
-            StandardScaler(),
-            *feature_steps,
-            LogisticRegression(
-                class_weight="balanced",
-                max_iter=max_iter,
-                solver="lbfgs",
-            ),
-        )
+    # Built-in grids replace the scalar classifier parameter. Registry classifiers
+    # without a grid still need their user-provided configuration.
+    estimator = make_decoder(
+        normalized,
+        max_iter=max_iter,
+        emission_mode=emission_mode,
+        feature_preprocessor=feature_preprocessor,
+        pca_components=pca_components,
+        classifier_param=None if normalized in BUILTIN_DECODER_CHOICES else classifier_param,
+        random_state=random_state,
+    )
+    if normalized in {"logistic", "sparse_logistic", "elastic_net_logistic"}:
         param_grid = {"logisticregression__C": c_grid}
-        param_grid = _with_feature_preprocessor_tuning(estimator, param_grid, feature_preprocessor)
-    elif normalized == "sparse_logistic":
-        estimator = make_pipeline(
-            StandardScaler(),
-            *feature_steps,
-            LogisticRegression(
-                class_weight="balanced",
-                penalty="l1",
-                max_iter=max_iter,
-                random_state=13,
-                solver="saga",
-            ),
-        )
-        param_grid = {"logisticregression__C": c_grid}
-        param_grid = _with_feature_preprocessor_tuning(estimator, param_grid, feature_preprocessor)
-    elif normalized == "elastic_net_logistic":
-        estimator = make_pipeline(
-            StandardScaler(),
-            *feature_steps,
-            LogisticRegression(
-                class_weight="balanced",
-                penalty="elasticnet",
-                l1_ratio=DEFAULT_ELASTIC_NET_L1_RATIO,
-                max_iter=max_iter,
-                random_state=13,
-                solver="saga",
-            ),
-        )
-        param_grid = {
-            "logisticregression__C": c_grid,
-            "logisticregression__l1_ratio": ELASTIC_NET_L1_RATIO_GRID,
-        }
-        param_grid = _with_feature_preprocessor_tuning(estimator, param_grid, feature_preprocessor)
+        if normalized == "elastic_net_logistic":
+            param_grid["logisticregression__l1_ratio"] = ELASTIC_NET_L1_RATIO_GRID
     elif normalized == "gaussian_nb":
-        estimator = make_pipeline(
-            StandardScaler(),
-            *feature_steps,
-            GaussianNB(),
-        )
         param_grid = {"gaussiannb__var_smoothing": DEFAULT_TUNING_VAR_SMOOTHING_GRID}
-        param_grid = _with_feature_preprocessor_tuning(estimator, param_grid, feature_preprocessor)
     elif normalized == "lda":
-        estimator = make_pipeline(
-            StandardScaler(),
-            *feature_steps,
-            LinearDiscriminantAnalysis(),
-        )
         param_grid = [
             {
                 "lineardiscriminantanalysis__solver": ["svd"],
@@ -1026,135 +832,30 @@ def make_tuned_decoder(
                 "lineardiscriminantanalysis__shrinkage": ["auto"],
             },
         ]
-        param_grid = _with_feature_preprocessor_tuning(estimator, param_grid, feature_preprocessor)
     elif normalized == "shrinkage_lda":
-        estimator = make_pipeline(
-            StandardScaler(),
-            *feature_steps,
-            LinearDiscriminantAnalysis(solver="lsqr"),
-        )
         param_grid = {"lineardiscriminantanalysis__shrinkage": ["auto", 0.1, 0.3, 0.5, 0.7, 0.9]}
-        param_grid = _with_feature_preprocessor_tuning(estimator, param_grid, feature_preprocessor)
     elif normalized == "ridge":
         if emission_mode == "uncalibrated" and scoring == "neg_log_loss":
             raise ValueError("neg_log_loss tuning requires probability estimates; use calibrated emissions for ridge.")
-        ridge = make_pipeline(
-            StandardScaler(),
-            *feature_steps,
-            RidgeClassifier(
-                class_weight="balanced",
-                max_iter=max_iter,
-            ),
-        )
-        if emission_mode == "uncalibrated":
-            estimator = ridge
-            param_grid = {"ridgeclassifier__alpha": DEFAULT_TUNING_ALPHA_GRID}
-        else:
-            estimator = _make_calibrated_classifier(ridge, method="sigmoid", cv=3)
-            param_grid = {_calibrated_estimator_param(estimator, "ridgeclassifier__alpha"): DEFAULT_TUNING_ALPHA_GRID}
-        param_grid = _with_feature_preprocessor_tuning(estimator, param_grid, feature_preprocessor)
+        param_grid = {"ridgeclassifier__alpha": DEFAULT_TUNING_ALPHA_GRID}
     elif normalized == "linear_svm":
-        linear_svm = make_pipeline(
-            StandardScaler(),
-            *feature_steps,
-            LinearSVC(
-                class_weight="balanced",
-                max_iter=max_iter,
-            ),
-        )
-        if emission_mode == "uncalibrated":
-            estimator = linear_svm
-            param_grid = {"linearsvc__C": c_grid}
-        else:
-            estimator = _make_calibrated_classifier(linear_svm, method="sigmoid", cv=3)
-            param_grid = {_calibrated_estimator_param(estimator, "linearsvc__C"): c_grid}
-        param_grid = _with_feature_preprocessor_tuning(estimator, param_grid, feature_preprocessor)
-    elif normalized == "ovo_logistic":
-        estimator = make_pipeline(
-            StandardScaler(),
-            *feature_steps,
-            OneVsOneClassifier(
-                LogisticRegression(
-                    class_weight="balanced",
-                    max_iter=max_iter,
-                    random_state=random_state,
-                    solver="lbfgs",
-                )
-            ),
-        )
-        if emission_mode == "uncalibrated":
-            param_grid = {"onevsoneclassifier__estimator__C": c_grid}
-        else:
-            estimator = _make_calibrated_classifier(estimator, method="sigmoid", cv=3)
-            param_grid = {_calibrated_estimator_param(estimator, "onevsoneclassifier__estimator__C"): c_grid}
-        param_grid = _with_feature_preprocessor_tuning(estimator, param_grid, feature_preprocessor)
-    elif normalized in {"ovo_linear_svm", "ecoc_linear_svm"}:
-        multiclass_svm = (
-            OneVsOneClassifier(
-                LinearSVC(
-                    class_weight="balanced",
-                    max_iter=max_iter,
-                    random_state=random_state,
-                )
-            )
-            if normalized == "ovo_linear_svm"
-            else ECOCLinearSVC(
-                max_iter=max_iter,
-                random_state=random_state,
-            )
-        )
-        estimator = make_pipeline(
-            StandardScaler(),
-            *feature_steps,
-            multiclass_svm,
-        )
-        svm_c_param = "onevsoneclassifier__estimator__C" if normalized == "ovo_linear_svm" else "ecoclinearsvc__C"
-        if emission_mode == "uncalibrated":
-            param_grid = {svm_c_param: c_grid}
-        else:
-            estimator = _make_calibrated_classifier(estimator, method="sigmoid", cv=3)
-            param_grid = {_calibrated_estimator_param(estimator, svm_c_param): c_grid}
-        param_grid = _with_feature_preprocessor_tuning(estimator, param_grid, feature_preprocessor)
+        param_grid = {"linearsvc__C": c_grid}
+    elif normalized in {"ovo_logistic", "ovo_linear_svm"}:
+        param_grid = {"onevsoneclassifier__estimator__C": c_grid}
+    elif normalized == "ecoc_linear_svm":
+        param_grid = {"ecoclinearsvc__C": c_grid}
     elif normalized == "hierarchical_logistic":
-        estimator = make_pipeline(
-            StandardScaler(),
-            *feature_steps,
-            HierarchicalThreeClassLogistic(
-                primary_class_index=1,
-                max_iter=max_iter,
-                random_state=random_state,
-            ),
-        )
         param_grid = {"hierarchicalthreeclasslogistic__C": c_grid}
-        param_grid = _with_feature_preprocessor_tuning(estimator, param_grid, feature_preprocessor)
     elif normalized == "torch_mlp":
-        estimator = make_pipeline(
-            StandardScaler(),
-            *feature_steps,
-            TorchMLPClassifier(
-                max_iter=max_iter,
-                random_state=random_state,
-            ),
-        )
-        # Interpret the shared C grid as inverse regularization strength for this
-        # decoder so CLI tuning semantics remain consistent with linear models.
+        # Interpret the shared C grid as inverse regularization strength.
         param_grid = {"torchmlpclassifier__weight_decay": tuple(1.0 / value for value in c_grid)}
-        param_grid = _with_feature_preprocessor_tuning(estimator, param_grid, feature_preprocessor)
     else:
-        registry_name = normalize_registry_decoder_name(normalized)
-        registry_decoder = _make_registry_decoder_pipeline(
-            registry_name,
-            feature_preprocessor=feature_preprocessor,
-            pca_components=pca_components,
-            classifier_param=classifier_param,
-            random_state=random_state,
-        )
-        param_grid = _registry_tuning_param_grid(registry_name, c_grid)
-        if emission_mode == "uncalibrated":
-            estimator = registry_decoder
-        else:
-            estimator = _make_calibrated_classifier(registry_decoder, method="sigmoid", cv=3)
-            param_grid = _calibrated_param_grid(estimator, param_grid)
+        param_grid = _registry_tuning_param_grid(normalized, c_grid)
+
+    if isinstance(estimator, AdaptiveCalibratedClassifierCV):
+        param_grid = {f"estimator__{parameter}": values for parameter, values in param_grid.items()}
+    if normalized in BUILTIN_DECODER_CHOICES:
+        param_grid = _with_feature_preprocessor_tuning(estimator, param_grid, feature_preprocessor)
 
     return GridSearchCV(
         estimator=estimator,
@@ -1165,25 +866,6 @@ def make_tuned_decoder(
     )
 
 
-def _make_calibrated_classifier(estimator, *, method: str, cv: int):
-    """Construct CalibratedClassifierCV across sklearn estimator/base_estimator APIs."""
-    kwargs = {"method": method, "cv": cv}
-    if "estimator" in inspect.signature(CalibratedClassifierCV).parameters:
-        kwargs["estimator"] = estimator
-    else:
-        kwargs["base_estimator"] = estimator
-    return CalibratedClassifierCV(**kwargs)
-
-
-def _calibrated_estimator_param(estimator, nested_parameter: str) -> str:
-    params = estimator.get_params()
-    for prefix in ("estimator", "base_estimator"):
-        candidate = f"{prefix}__{nested_parameter}"
-        if candidate in params:
-            return candidate
-    raise ValueError(f"Could not find calibrated-estimator parameter for '{nested_parameter}'.")
-
-
 def _feature_preprocessor_param(estimator, feature_preprocessor: str | None) -> str | None:
     normalized = normalize_feature_preprocessor(feature_preprocessor)
     if normalized == "anova_select":
@@ -1192,9 +874,9 @@ def _feature_preprocessor_param(estimator, feature_preprocessor: str | None) -> 
         direct = "plsdiscriminanttransformer__n_components"
     else:
         return None
-    if direct in estimator.get_params():
-        return direct
-    return _calibrated_estimator_param(estimator, direct)
+    if isinstance(estimator, AdaptiveCalibratedClassifierCV):
+        return f"estimator__{direct}"
+    return direct
 
 
 def _with_feature_preprocessor_tuning(estimator, param_grid, feature_preprocessor: str | None):
@@ -1229,6 +911,8 @@ def parse_c_grid(values: Sequence[float] | str | None) -> tuple[float, ...]:
 
 def normalize_tuning_scoring(scoring: str) -> str:
     """Normalize inner-CV scoring names."""
+    if not isinstance(scoring, str):
+        raise ValueError("tuning_scoring must be a string.")
     normalized = scoring.lower().replace("-", "_")
     if normalized not in TUNING_SCORING_CHOICES:
         raise ValueError(f"Unknown tuning scoring '{scoring}'. Available values: {', '.join(TUNING_SCORING_CHOICES)}.")
@@ -1295,6 +979,8 @@ def _labels_to_probability_columns(
 
 def normalize_decoder_name(name: str) -> str:
     """Normalize decoder aliases to the names used in result tables."""
+    if not isinstance(name, str):
+        raise ValueError("decoder must be a string.")
     normalized = name.strip().lower().replace("-", "_")
     if normalized in {"nb", "naive_bayes", "gaussian_naive_bayes"}:
         return "gaussian_nb"
@@ -1338,6 +1024,8 @@ def normalize_decoder_name(name: str) -> str:
 
 def normalize_emission_mode(mode: str) -> str:
     """Normalize calibrated/uncalibrated emission mode names."""
+    if not isinstance(mode, str):
+        raise ValueError("emission_mode must be a string.")
     normalized = mode.lower().replace("-", "_")
     if normalized not in EMISSION_MODE_CHOICES:
         raise ValueError(f"Unknown emission mode '{mode}'. Available modes: {', '.join(EMISSION_MODE_CHOICES)}.")
@@ -1346,6 +1034,8 @@ def normalize_emission_mode(mode: str) -> str:
 
 def normalize_feature_preprocessor(name: str | None) -> str:
     """Normalize feature-preprocessor aliases to canonical result-table names."""
+    if name is not None and not isinstance(name, str):
+        raise ValueError("feature_preprocessor must be a string or None.")
     normalized = "none" if name is None else name.lower().replace("-", "_")
     if normalized in {"identity", "standard", "standardize", "scaler", "standard_scaler"}:
         return "none"
@@ -1449,6 +1139,8 @@ def normalize_pls_components(n_components: int | str | None) -> int:
 def _feature_preprocessor_steps(
     feature_preprocessor: str | None,
     pca_components: int | float | str | None,
+    *,
+    random_state: int | None = None,
 ) -> list[PCA | SelectPercentile | PLSDiscriminantTransformer]:
     normalized = normalize_feature_preprocessor(feature_preprocessor)
     if normalized == "none":
@@ -1469,15 +1161,16 @@ def _feature_preprocessor_steps(
             n_components=normalize_pca_components(pca_components),
             whiten=normalized == "pca_whiten",
             svd_solver="full",
+            random_state=random_state,
         )
     ]
 
 
 def score_to_probabilities(scores: np.ndarray) -> np.ndarray:
     """Convert uncalibrated decision scores into pseudo-probability emissions."""
-    scores = np.asarray(scores, dtype=float)
-    if scores.ndim == 1:
-        clipped = np.clip(scores, -50.0, 50.0)
+    scores = real_scores(scores)
+    if scores.ndim == 1 or (scores.ndim == 2 and scores.shape[1] == 1):
+        clipped = np.clip(scores.reshape(-1), -50.0, 50.0)
         positive = 1.0 / (1.0 + np.exp(-clipped))
         return np.column_stack([1.0 - positive, positive])
     if scores.ndim != 2:
@@ -1488,31 +1181,26 @@ def score_to_probabilities(scores: np.ndarray) -> np.ndarray:
 
 
 def predict_emission_probabilities(model, features: np.ndarray, *, emission_mode: str = "calibrated") -> np.ndarray:
-    """Predict calibrated probabilities or uncalibrated score-derived emissions."""
-    emission_mode = normalize_emission_mode(emission_mode)
-    if emission_mode == "uncalibrated" and hasattr(model, "decision_function"):
-        return score_to_probabilities(model.decision_function(features))
-    if hasattr(model, "predict_proba"):
-        probabilities = np.asarray(model.predict_proba(features), dtype=float)
-        if np.all(np.isfinite(probabilities)):
-            return probabilities
-        if hasattr(model, "predict") and hasattr(model, "classes_"):
-            predictions = np.asarray(model.predict(features))
-            model_classes = np.asarray(model.classes_)
-            fallback = np.zeros((len(predictions), len(model_classes)), dtype=float)
-            class_indices = {label: index for index, label in enumerate(model_classes)}
-            for row_index, label in enumerate(predictions):
-                fallback[row_index, class_indices[label]] = 1.0
-            invalid_rows = ~np.all(np.isfinite(probabilities), axis=1)
-            probabilities[invalid_rows] = fallback[invalid_rows]
-        return probabilities
-    if hasattr(model, "decision_function"):
-        return score_to_probabilities(model.decision_function(features))
-    raise ValueError("Decoder does not provide predict_proba or decision_function.")
+    """Return one valid forecast per input. Invalid rows are never imputed from hard labels."""
+    mode = normalize_emission_mode(emission_mode)
+    use_scores = hasattr(model, "decision_function") and (mode == "uncalibrated" or not hasattr(model, "predict_proba"))
+    if use_scores:
+        probabilities = score_to_probabilities(model.decision_function(features))
+    elif hasattr(model, "predict_proba"):
+        probabilities = model.predict_proba(features)
+    else:
+        raise ValueError("Decoder does not provide predict_proba or decision_function.")
+    return validated_probabilities(probabilities, features, getattr(model, "classes_", None))
 
 
 def make_cross_validator(labels: np.ndarray, groups: np.ndarray | None, n_splits: int):
     """Create stratified CV splits, optionally preserving group boundaries."""
+    labels = cv_vector(labels, name="labels")
+    if groups is not None:
+        groups = cv_vector(groups, name="groups")
+        coverage = minimum_class_group_count(labels, groups)
+        if coverage < 2:
+            raise ValueError(f"Need each class to appear in at least two groups for grouped CV; the sparsest class appears in {coverage} group(s).")
     _, class_counts = np.unique(labels, return_counts=True)
     if len(class_counts) < 2:
         raise ValueError("Need at least two classes for decoding.")
@@ -1539,14 +1227,22 @@ def make_cross_validator(labels: np.ndarray, groups: np.ndarray | None, n_splits
 
 def make_tuning_cross_validator(labels: np.ndarray, groups: np.ndarray | None, n_splits: int):
     """Create feasible inner-CV splits for nested decoder hyperparameter tuning."""
+    labels = cv_vector(labels, name="labels")
     _, class_counts = np.unique(labels, return_counts=True)
     if len(class_counts) < 2:
         raise ValueError("Need at least two classes for decoder hyperparameter tuning.")
     feasible_splits = min(int(n_splits), int(np.min(class_counts)))
     if groups is not None:
-        feasible_splits = min(feasible_splits, len(np.unique(groups)))
+        groups = cv_vector(groups, name="groups")
+        coverage = minimum_class_group_count(labels, groups)
+        if coverage < 2:
+            raise ValueError(
+                "Need each class to appear in at least two groups when grouped to tune decoder hyperparameters; "
+                f"the sparsest class appears in {coverage} group(s)."
+            )
+        feasible_splits = min(feasible_splits, coverage)
     if feasible_splits < 2:
-        raise ValueError("Need at least two examples per class and two groups when grouped to tune decoder hyperparameters.")
+        raise ValueError("Need at least two examples per class to tune decoder hyperparameters.")
     return list(make_cross_validator(labels, groups, feasible_splits))
 
 

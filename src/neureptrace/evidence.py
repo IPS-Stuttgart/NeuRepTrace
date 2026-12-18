@@ -101,6 +101,11 @@ def analyze_evidence(
             null = score_evidence(draw, **score_options)
             if null.subjects != scores.subjects or not null.endpoints.equals(scores.endpoints) or null.audit["bins"] != scores.audit["bins"]:
                 raise ValueError("Refits must preserve the participant and endpoint design.")
+            for original, refit in zip(scores.audit["conditions"], null.audit["conditions"], strict=True):
+                if original["settings"] != refit["settings"]:
+                    raise ValueError(f"Refits must preserve analysis settings for decoder {original['decoder']!r}.")
+            if null.audit["reference"].get("settings") != scores.audit["reference"].get("settings"):
+                raise ValueError("Refits must preserve comparator analysis settings.")
             if any(null.audit[key] != scores.audit[key] for key in ("classes", "reference", "evaluation_hash")):
                 raise ValueError("Refits must preserve classes, comparator, held-out trial identities and folds.")
             if [c["train_times"] for c in null.audit["conditions"]] != [c["train_times"] for c in scores.audit["conditions"]]:

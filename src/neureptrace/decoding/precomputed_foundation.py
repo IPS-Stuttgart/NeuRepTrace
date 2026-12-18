@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from neureptrace.decoding._probabilities import probabilities_or_none as _predict_probabilities_or_none
 from sklearn.base import BaseEstimator, clone
 from sklearn.linear_model import LogisticRegression
 
@@ -491,24 +492,6 @@ def _probe_metadata(feature_table: PrecomputedFoundationFeatureTable, *, n_train
         "precomputed_foundation_probe_n_train_rows": int(n_train_rows),
         "precomputed_foundation_probe_n_test_rows": int(n_test_rows),
     }
-
-
-def _predict_probabilities_or_none(model: BaseEstimator, features: np.ndarray) -> np.ndarray | None:
-    if hasattr(model, "predict_proba"):
-        probabilities = np.asarray(model.predict_proba(features), dtype=float)
-        return _normalize_probability_rows(probabilities)
-    if hasattr(model, "decision_function"):
-        scores = np.asarray(model.decision_function(features), dtype=float)
-        if scores.ndim == 1 or (scores.ndim == 2 and scores.shape[1] == 1):
-            margins = np.clip(scores.reshape(-1), -50.0, 50.0)
-            positive = 1.0 / (1.0 + np.exp(-margins))
-            return _normalize_probability_rows(np.column_stack([1.0 - positive, positive]))
-        if scores.ndim != 2:
-            raise ValueError("Decision-function scores must be one- or two-dimensional.")
-        shifted = scores - np.max(scores, axis=1, keepdims=True)
-        exp_scores = np.exp(np.clip(shifted, -50.0, 50.0))
-        return _normalize_probability_rows(exp_scores)
-    return None
 
 
 def _normalize_probability_rows(probabilities: np.ndarray) -> np.ndarray:

@@ -3,6 +3,20 @@
 Start with a simulated experiment to see how NeuRepTrace turns held-out
 predictions into a report. Then use the same analysis with your own epochs.
 
+## Install a release
+
+Download the wheel from [GitHub Releases](https://github.com/IPS-Stuttgart/NeuRepTrace/releases).
+In a Python 3.11–3.14 virtual environment, run these commands from the
+download directory, substituting the version you downloaded.
+
+```bash
+python -m pip install ./neureptrace-0.9.0-py3-none-any.whl
+python -m pip check
+neureptrace doctor --skip-optional
+```
+
+Check the [compatibility policy](compatibility.md) when upgrading an existing workflow.
+
 ## Install from a checkout
 
 Use Python 3.11–3.14 in an active virtual environment. Run these commands
@@ -26,7 +40,7 @@ trials from four participants. It fits a separate logistic model in each
 time window, always holding out one participant.
 
 ```bash
-python examples/representation_evidence.py --condition-on-hand --permutations 9
+neureptrace demo --condition-on-hand --permutations 9
 ```
 
 Open `results/representation_evidence/report.md`. Read the **between**
