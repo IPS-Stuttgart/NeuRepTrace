@@ -1,0 +1,154 @@
+name: BUSH-MEG localiser data inventory
+on:
+    workflow_dispatch:
+    push:
+        branches: [experiment/bushmeg-fixed-donor-localisers]
+        paths:
+            - .github/workflows/bushmeg-localiser-data-inventory.yml
+permissions:
+    contents: read
+jobs:
+    inventory:
+        runs-on:
+            [self-hosted, Linux, X64, nvidia-smi, data-katja-button-press-v1]
+        timeout-minutes: 10
+        steps:
+            # Standard library only: no checkout, installation or data download.
+            - name: Inventory expected filenames without opening data files
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  umask 077
+                  python3 - <<'PY'
+                  import json
+                  import os
+                  import stat
+                  import sys
+                  import tempfile
+                  import time
+                  from collections import deque
+                  from pathlib import Path
+
+                  PARTICIPANTS = (1, 2, 3, 4, 6, 8, 9, 10, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27)
+                  SEARCH_ROOTS = (Path('/home/github-runner/.cache/datasets'), Path('/mnt/lexar4tb/datasets'))
+                  EXPECTED = {f'Part{pid}{suffix}.mat': role for pid in PARTICIPANTS
+                              for role, suffix in (('main', 'Data'), ('cue', 'CueData'))}
+
+                  def plain_directory(path):
+                      try:
+                          return stat.S_ISDIR(path.lstat().st_mode)
+                      except OSError:
+                          return False
+
+                  def inventory(roots):
+                      # Breadth-first traversal gives both roots a turn. Bounds
+                      # protect shared-host I/O; incomplete scans are explicit.
+                      pending = deque(path for path in roots if plain_directory(path))
+                      status = {'roots_requested': len(roots), 'roots_opened': len(pending),
+                                'directories_visited': 0, 'entries_inspected': 0,
+                                'unreadable_entries_or_directories': 0, 'symlinks_skipped': 0,
+                                'limit_reached': False}
+                      candidates = []
+                      deadline = time.monotonic() + 180
+                      while pending:
+                          if time.monotonic() >= deadline or status['entries_inspected'] >= 1_000_000:
+                              status['limit_reached'] = True
+                              break
+                          directory = pending.popleft()
+                          # Recheck queued entries without following symlinks.
+                          if not plain_directory(directory):
+                              status['unreadable_entries_or_directories'] += 1
+                              continue
+                          found = {'main': [], 'cue': []}
+                          try:
+                              with os.scandir(directory) as entries:
+                                  status['directories_visited'] += 1
+                                  for entry in entries:
+                                      if time.monotonic() >= deadline or status['entries_inspected'] >= 1_000_000:
+                                          status['limit_reached'] = True
+                                          break
+                                      status['entries_inspected'] += 1
+                                      try:
+                                          if entry.is_symlink():
+                                              status['symlinks_skipped'] += 1
+                                          elif entry.is_dir(follow_symlinks=False):
+                                              pending.append(Path(entry.path))
+                                          elif entry.name in EXPECTED and entry.is_file(follow_symlinks=False):
+                                              found[EXPECTED[entry.name]].append(entry.name)
+                                      except OSError:
+                                          status['unreadable_entries_or_directories'] += 1
+                          except OSError:
+                              status['unreadable_entries_or_directories'] += 1
+                          if found['main'] or found['cue']:
+                              candidates.append({'directory': str(directory),
+                                                 'main': sorted(found['main']), 'cue': sorted(found['cue'])})
+                          if status['limit_reached']:
+                              break
+                      status['scan_complete'] = (not status['limit_reached']
+                                                 and status['roots_opened'] == status['roots_requested']
+                                                 and status['unreadable_entries_or_directories'] == 0)
+                      for index, candidate in enumerate(sorted(candidates, key=lambda value: value['directory']), 1):
+                          candidate['candidate_id'] = f'candidate-{index:03d}'
+                      return sorted(candidates, key=lambda value: value['candidate_id']), status
+
+                  def public_summary(candidates, status):
+                      counts = [{'candidate_id': item['candidate_id'],
+                                 'main_file_count': len(item['main']), 'cue_file_count': len(item['cue'])}
+                                for item in candidates]
+                      n = len(PARTICIPANTS)
+                      return {'schema': 1, 'expected_files_per_role': n, 'scan': status,
+                              'file_contents_opened': False, 'hashes_computed': False,
+                              'complete_main_directory_observed': any(row['main_file_count'] == n for row in counts),
+                              'complete_main_and_cue_directory_observed': any(row['main_file_count'] == n and row['cue_file_count'] == n for row in counts),
+                              'cue_only_directory_observed': any(row['cue_file_count'] > 0 and row['main_file_count'] == 0 for row in counts),
+                              'cue_outside_complete_main_directories_observed': any(row['cue_file_count'] > 0 and row['main_file_count'] < n for row in counts),
+                              'candidates': counts,
+                              'interpretation': 'Filename presence only; content identity, stimulus coverage and endpoint eligibility are unverified. A partial scan cannot establish absence.'}
+
+                  def write_new_json(path, value):
+                      descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                      with os.fdopen(descriptor, 'w') as stream:
+                          json.dump(value, stream, indent=2, allow_nan=False)
+                          stream.write('\n')
+
+                  def main():
+                      os.umask(0o077)
+                      cache = Path('/mnt/lexar4tb/neureptrace-fixed-donor-private')
+                      if not (plain_directory(cache) and os.access(cache, os.W_OK | os.X_OK)):
+                          parent = Path.home() / '.cache'
+                          if not (plain_directory(parent) and os.access(parent, os.W_OK | os.X_OK)):
+                              raise RuntimeError('No writable private cache parent')
+                          cache = parent / 'neureptrace-fixed-donor-private'
+                          if not cache.exists():
+                              cache.mkdir(mode=0o700)
+                          if not (plain_directory(cache) and os.access(cache, os.W_OK | os.X_OK)):
+                              raise RuntimeError('No writable private cache')
+                      run, attempt = os.environ['GITHUB_RUN_ID'], os.environ['GITHUB_RUN_ATTEMPT']
+                      if not run.isdigit() or not attempt.isdigit():
+                          raise ValueError('Invalid run identity')
+                      private = Path(tempfile.mkdtemp(prefix=f'data-inventory-{run}-attempt-{attempt}-', dir=cache))
+                      public = Path(tempfile.mkdtemp(prefix='bush-localiser-inventory-public-', dir=os.environ['RUNNER_TEMP']))
+                      candidates, status = inventory(SEARCH_ROOTS)
+                      write_new_json(private / 'locations.json', {'run': run, 'attempt': attempt,
+                                     'search_roots': [str(path) for path in SEARCH_ROOTS],
+                                     'scan': status, 'candidates': candidates})
+                      summary = public_summary(candidates, status)
+                      write_new_json(public / 'inventory.json', summary)
+                      with open(os.environ['GITHUB_ENV'], 'a') as stream:
+                          stream.write(f'LOCALISER_INVENTORY_PUBLIC={public}\n')
+                      print(json.dumps(summary, sort_keys=True))
+
+                  if __name__ == '__main__':
+                      try:
+                          main()
+                      except Exception as error:
+                          # Exception strings and tracebacks may contain private paths.
+                          print(f'Inventory failed: {type(error).__name__}', file=sys.stderr)
+                          raise SystemExit(1) from None
+                  PY
+            - name: Retain anonymous candidate counts only
+              uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg-localiser-data-inventory-${{ github.run_attempt }}
+                  path: ${{ env.LOCALISER_INVENTORY_PUBLIC }}/inventory.json
+                  if-no-files-found: error
