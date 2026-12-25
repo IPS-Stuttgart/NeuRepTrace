@@ -1,0 +1,244 @@
+name: BUSH-MEG fixed-donor cue extension
+run-name: BUSH-MEG fixed-donor-cue extension
+on:
+    workflow_dispatch:
+    # Separate extension of the completed passive study; no analysis-code changes.
+    push:
+        branches: [experiment/bushmeg-fixed-donor-localisers]
+        paths:
+            - .github/workflows/bushmeg-fixed-donor-cue-extension.yml
+permissions:
+    contents: read
+# Queue behind the existing expanded-controls study; do not cancel that work.
+concurrency:
+    group: bushmeg-atcnet-controls
+    cancel-in-progress: false
+jobs:
+    fixed-donor-cue-study:
+        runs-on:
+            [self-hosted, Linux, X64, nvidia-smi, data-katja-button-press-v1]
+        timeout-minutes: 1800
+        env:
+            OMP_NUM_THREADS: "8"
+            MKL_NUM_THREADS: "8"
+            OPENBLAS_NUM_THREADS: "8"
+            PYTHONUNBUFFERED: "1"
+            PYTHONDONTWRITEBYTECODE: "1"
+            PIP_DISABLE_PIP_VERSION_CHECK: "1"
+            MPLBACKEND: Agg
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-python@v7
+              with:
+                  python-version: "3.12"
+            - name: Prepare private cache, public output and executable environment
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  umask 077
+                  python - <<'PY'
+                  import json, os, shutil, tempfile
+                  from pathlib import Path
+                  env_root = Path(os.environ["RUNNER_TEMP"])
+                  if shutil.disk_usage(env_root).free < 8 * 1024**3:
+                      raise RuntimeError("The temporary software environment requires 8 GiB free")
+                  cache_root = None
+                  for candidate in (Path("/mnt/lexar4tb"), Path("/mnt/lexar4tb/datasets"), Path.home() / ".cache"):
+                      if candidate.is_dir() and os.access(candidate, os.W_OK | os.X_OK) and shutil.disk_usage(candidate).free >= 16 * 1024**3:
+                          cache_root = candidate / "neureptrace-fixed-donor-private"
+                          cache_root.mkdir(mode=0o700, exist_ok=True)
+                          cache_root.chmod(0o700)
+                          break
+                  if cache_root is None:
+                      raise RuntimeError("No private cache filesystem has the required free space")
+                  task_root = Path(tempfile.mkdtemp(prefix="bush-localisers-cue.", dir=env_root))
+                  marker = {"run": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"]}
+                  (task_root / "created-by-workflow.json").write_text(json.dumps(marker))
+                  (task_root / "public").mkdir(mode=0o700)
+                  with open(os.environ["GITHUB_ENV"], "a") as stream:
+                      stream.write(f"LOCALISER_TMP={task_root}\nLOCALISER_PRIVATE={cache_root}\n")
+                  PY
+            - name: Resolve the inventoried main and cue directory privately
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  umask 077
+                  python - <<'PY'
+                  import json, os, re, sys
+                  from pathlib import Path
+
+                  class SelectionError(Exception):
+                      pass
+
+                  def main():
+                      # Search the selected study cache and both locations used by
+                      # inventory run 49422462669. Never rediscover by score or path order.
+                      roots = {Path(os.environ["LOCALISER_PRIVATE"]),
+                               Path("/mnt/lexar4tb/neureptrace-fixed-donor-private"),
+                               Path.home() / ".cache" / "neureptrace-fixed-donor-private"}
+                      manifests = set()
+                      for root in roots:
+                          if root.is_dir() and not root.is_symlink():
+                              for path in root.glob("data-inventory-49422462669-attempt-1-*/locations.json"):
+                                  if path.is_file() and not path.is_symlink() and not path.parent.is_symlink():
+                                      manifests.add(path)
+                      if len(manifests) != 1:
+                          raise SelectionError("Expected exactly one private manifest for inventory run 49422462669, attempt 1")
+                      inventory = json.loads(next(iter(manifests)).read_text())
+                      if inventory.get("run") != "49422462669" or inventory.get("attempt") != "1":
+                          raise SelectionError("Inventory receipt has a different run identity")
+                      spec = json.loads(Path("configs/bush_meg/fixed_donor_localisers.json").read_text())
+                      participants = {pid for panel in spec["panels"].values() for role in ("donors", "targets") for pid in panel[role]}
+                      if len(participants) != 23:
+                          raise SelectionError("The frozen study must contain 23 people")
+                      expected = {role: {f"Part{pid}{suffix}.mat" for pid in participants}
+                                  for role, suffix in (("main", "Data"), ("cue", "CueData"))}
+                      candidates = [row for row in inventory["candidates"]
+                                    if all(len(row[role]) == 23 and set(row[role]) == expected[role] for role in expected)]
+                      if len(candidates) != 1:
+                          raise SelectionError("Expected exactly one inventoried directory containing all main and cue files")
+                      selected = candidates[0]
+                      candidate_id = selected["candidate_id"]
+                      if not re.fullmatch(r"candidate-[0-9]{3,}", candidate_id):
+                          raise SelectionError("Invalid anonymous inventory candidate identifier")
+                      directory = Path(selected["directory"])
+                      if not directory.is_absolute() or directory.is_symlink() or not directory.is_dir():
+                          raise SelectionError("The inventoried input directory is no longer available")
+                      for filenames in expected.values():
+                          if any(not (directory / name).is_file() or (directory / name).is_symlink() for name in filenames):
+                              raise SelectionError("The inventoried input directory no longer contains all expected regular files")
+                      location = str(directory.resolve(strict=True))
+                      if any(ord(character) < 32 or ord(character) == 127 for character in location):
+                          raise SelectionError("The selected input path cannot be safely passed through the environment")
+                      # Register redaction before GITHUB_ENV can expose this value
+                      # in any subsequent step's automatically printed environment.
+                      mask = location.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                      print(f"::add-mask::{mask}", flush=True)
+                      with open(os.environ["GITHUB_ENV"], "a") as stream:
+                          stream.write(f"BUSH_MEG_DATA_DIR={location}\nLOCALISER_CUE_CANDIDATE={candidate_id}\n")
+                      print(f"Selected {candidate_id} using expected filename coverage only", flush=True)
+
+                  if __name__ == "__main__":
+                      try:
+                          main()
+                      except SelectionError as error:
+                          print(str(error), file=sys.stderr)
+                          raise SystemExit(1) from None
+                      except Exception as error:
+                          # Filesystem exception text and tracebacks can contain private paths.
+                          print(f"Private cue input resolution failed: {type(error).__name__}", file=sys.stderr)
+                          raise SystemExit(1) from None
+                  PY
+            - name: Install and verify the analysis environment
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  umask 077
+                  python -m venv "$LOCALISER_TMP/env"
+                  echo "$LOCALISER_TMP/env/bin" >> "$GITHUB_PATH"
+                  "$LOCALISER_TMP/env/bin/python" -m pip install -q --upgrade pip
+                  "$LOCALISER_TMP/env/bin/python" -m pip install -q torch==2.8.0 torchaudio==2.8.0 braindecode==2.1.0 skorch==1.4.0 numpy==2.5.5 scipy==1.18.1 scikit-learn==1.10.0 mne==1.13.2 'cupy-cuda12x>=13.6,<14' matplotlib pytest .
+                  "$LOCALISER_TMP/env/bin/python" -m pip check
+                  "$LOCALISER_TMP/env/bin/python" -m pip freeze > "$LOCALISER_TMP/public/environment-freeze.txt"
+                  nvidia-smi --query-gpu=name,driver_version,memory.free --format=csv
+                  "$LOCALISER_TMP/env/bin/python" - <<'PY'
+                  import cupy, torch
+                  from importlib.metadata import version
+                  expected = {"torch":"2.8.0","torchaudio":"2.8.0","braindecode":"2.1.0","skorch":"1.4.0","numpy":"2.5.5","scipy":"1.18.1","scikit-learn":"1.10.0","mne":"1.13.2"}
+                  assert all(version(name) == value for name, value in expected.items())
+                  assert torch.cuda.is_available()
+                  assert float(cupy.arange(3).sum()) == 3.0
+                  print("Core package versions, PyTorch CUDA and CuPy verified")
+                  PY
+            - name: Verify information access, immutable checkpoints and paired reporting
+              env:
+                  PYTHONPATH: src:experiments
+              run: python -m pytest -q experiments/test_bushmeg_localiser_*.py
+            - name: Freeze cohort, trial membership and provenance
+              run: python experiments/bushmeg_localiser_run.py prepare --device cuda --private-dir "$LOCALISER_PRIVATE" --output-dir "$LOCALISER_TMP/public"
+            - name: Require identical passive inputs and eligible cue evaluation
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  python - <<'PY'
+                  import json, os
+                  from pathlib import Path
+
+                  public = Path(os.environ["LOCALISER_TMP"]) / "public"
+                  audit = json.loads((public / "audit.json").read_text())
+                  expected = "a5c296f5a61a0897e539e0fdb92a7be43537f0c051763bf77e9efdd9f088ab14"
+                  if audit.get("source_data_fingerprint") != expected:
+                      raise SystemExit("Cue extension stopped: main input hashes differ from the completed passive study")
+                  if audit.get("cohort_size") != 23:
+                      raise SystemExit("Cue extension stopped: the passive cohort is not the frozen 23 people")
+                  eligible = {pid for pid, status in audit["cue_eligibility"].items() if status == "eligible_all_sixteen_codes"}
+                  design = json.loads((public / "design.json").read_text())
+                  targets = {pid for panel in design["panels"].values() for pid in panel["targets"]}
+                  if not eligible or not eligible.intersection(targets):
+                      raise SystemExit("Cue extension stopped: no recipient has an eligible cue endpoint")
+                  receipt = {"inventory_run": 49422462669, "inventory_attempt": 1,
+                             "candidate_id": os.environ["LOCALISER_CUE_CANDIDATE"],
+                             "reference_passive_run": 49419015115,
+                             "source_data_fingerprint": expected, "passive_cohort_size": 23,
+                             "eligible_cue_people": len(eligible),
+                             "eligible_cue_recipients": len(eligible.intersection(targets)),
+                             "main_input_hash_check": "passed", "selection": "expected filename coverage only"}
+                  (public / "cue_extension_gate.json").write_text(json.dumps(receipt, indent=2) + "\n")
+                  print(json.dumps(receipt, sort_keys=True))
+                  PY
+            - name: Audit supplied photograph and session registries
+              run: python experiments/bushmeg_localiser_provenance.py --registry-dir "${BUSH_LOCALISER_PROVENANCE_DIR:-configs/bush_meg/localiser_provenance}" --output "$LOCALISER_TMP/public/provenance.json"
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg-fixed-donor-cue-design-${{ github.run_attempt }}
+                  path: ${{ env.LOCALISER_TMP }}/public/
+                  if-no-files-found: error
+            - name: Fit chronological classical learning curves
+              continue-on-error: true
+              run: python experiments/bushmeg_localiser_run.py classical --policies chronological --device cuda --private-dir "$LOCALISER_PRIVATE" --output-dir "$LOCALISER_TMP/public"
+            - name: Report the primary classical comparison or its missing cells
+              run: python experiments/bushmeg_localiser_run.py report --policies chronological --stages classical --device cuda --private-dir "$LOCALISER_PRIVATE" --output-dir "$LOCALISER_TMP/public"
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg-fixed-donor-cue-chronological-${{ github.run_attempt }}
+                  path: ${{ env.LOCALISER_TMP }}/public/
+                  if-no-files-found: error
+            - name: Fit source, fine-tuned and matched target-only ATCNet
+              continue-on-error: true
+              run: python experiments/bushmeg_localiser_run.py neural --policies chronological --device cuda --private-dir "$LOCALISER_PRIVATE" --output-dir "$LOCALISER_TMP/public"
+            - name: Report chronological classical and neural comparisons
+              run: python experiments/bushmeg_localiser_run.py report --policies chronological --device cuda --private-dir "$LOCALISER_PRIVATE" --output-dir "$LOCALISER_TMP/public"
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: bushmeg-fixed-donor-cue-neural-${{ github.run_attempt }}
+                  path: ${{ env.LOCALISER_TMP }}/public/
+                  if-no-files-found: error
+            - name: Fit five nested random-draw sensitivity curves
+              continue-on-error: true
+              run: python experiments/bushmeg_localiser_run.py classical --policies random --device cuda --private-dir "$LOCALISER_PRIVATE" --output-dir "$LOCALISER_TMP/public"
+            - name: Require every planned score and produce the final report
+              run: python experiments/bushmeg_localiser_run.py finish --device cuda --private-dir "$LOCALISER_PRIVATE" --output-dir "$LOCALISER_TMP/public"
+            - uses: actions/upload-artifact@v7
+              if: always() && env.LOCALISER_TMP != ''
+              with:
+                  name: bushmeg-fixed-donor-cue-final-${{ github.run_attempt }}
+                  path: ${{ env.LOCALISER_TMP }}/public/
+                  if-no-files-found: warn
+            - name: Remove this run's temporary environment and output
+              if: always()
+              shell: bash
+              run: |
+                  python - <<'PY'
+                  import json, os, shutil
+                  from pathlib import Path
+                  if os.getenv("LOCALISER_TMP"):
+                      path = Path(os.environ["LOCALISER_TMP"])
+                      root = Path(os.environ["RUNNER_TEMP"])
+                      marker = path / "created-by-workflow.json"
+                      expected = {"run": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"]}
+                      if path.is_dir() and not path.is_symlink() and path.resolve().parent == root.resolve():
+                          if path.name.startswith("bush-localisers-cue.") and marker.is_file() and json.loads(marker.read_text()) == expected:
+                              shutil.rmtree(path)
+                  PY

@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "design_seed": 20261214,
+  "panels": {
+    "primary": {
+      "donors": [
+        1,
+        9,
+        24,
+        26,
+        27
+      ],
+      "targets": [
+        2,
+        3,
+        4,
+        6,
+        8,
+        10,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        25
+      ]
+    }
+  },
+  "budgets": [
+    1,
+    2,
+    4,
+    8,
+    16,
+    24,
+    36
+  ],
+  "policies": [
+    "chronological",
+    "random"
+  ],
+  "seeds_by_policy": {
+    "chronological": [
+      0
+    ],
+    "random": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ]
+  },
+  "n_stimuli": 16,
+  "donor_trials_per_stimulus": 45,
+  "reference_budget": 36,
+  "evaluation_trials_per_stimulus": 9,
+  "evaluation_group": 4,
+  "primary": {
+    "method": "pooled_equal",
+    "reference": "target_logistic",
+    "budget": 2,
+    "policy": "chronological",
+    "endpoint": "passive"
+  },
+  "replacement_margin": null,
+  "descriptive_margin_sensitivity_pp": [
+    2,
+    5,
+    10
+  ],
+  "chronology_status": "export_order_proxy; original acquisition order not independently verified",
+  "photograph_identity_status": "cross_participant_code_to_photograph_lookup_not_verified",
+  "upstream_preprocessing_status": "claims_begin_at_supplied_arrays; raw_to_FieldTrip_history_incomplete",
+  "analysis_status": "retrospective_extension_on_previously_analysed_recordings",
+  "neural": {
+    "budgets": [
+      1,
+      2
+    ],
+    "policies": [
+      "chronological"
+    ],
+    "seed": 13,
+    "source_epochs": 20,
+    "adaptation_epochs": 20,
+    "scratch_epochs": 80,
+    "selection": "fixed_exploratory_policy; not_tuned_on_recipient_evaluation"
+  }
+}
